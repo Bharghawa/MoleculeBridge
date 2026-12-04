@@ -1,0 +1,111 @@
+@baseUrl = http://localhost:5225
+@programId = 29dc8470-b0aa-83fa-8209-d6c2324bba16
+@cycle1Id = b4909541-7aa5-8903-ab49-e1743a18d85a
+@planV1Id = 8e2aedad-448d-8b48-a6a9-5be0fb27f981
+@predictionBatch1Id = 0371d3c2-7ba6-82cb-a12b-8c42aaa92b38
+@modelCompleteId = 5e29af62-7809-8bd3-a4ec-331116367b55
+@nomination1Id = 430e61a9-0391-8af4-b847-f71dcd2c7755
+@runId = REPLACE_WITH_RUN_ID
+@resultId = REPLACE_WITH_RESULT_ID
+
+### Read-only preview: predictions vs. explicit Cycle 1 experimental records
+POST {{baseUrl}}/api/reconciliation/preview
+Content-Type: application/json
+
+{
+  "workflow": "PredictionToExperiment",
+  "researchProgramId": "{{programId}}",
+  "discoveryCycleId": "{{cycle1Id}}",
+  "dataClassification": "Synthetic",
+  "evaluationPlanId": "{{planV1Id}}",
+  "predictionBatchId": "{{predictionBatch1Id}}",
+  "modelVersionId": "{{modelCompleteId}}",
+  "predictionRecordIds": [],
+  "nominationIds": [],
+  "experimentalImportBatchId": null,
+  "experimentalResultIds": [
+    "f281a766-d07f-8744-bc2a-691ef2e965e0",
+    "1c31d1e3-94bc-835e-86fe-e7ef8fb9c4f3",
+    "e062bc04-1279-809d-b466-71a8c9b32214",
+    "1392108a-e2bd-897a-bc39-855be8e16568",
+    "b40b4ee8-f216-87e9-a2f1-119554845ebf",
+    "7569ee27-af6c-8f55-e6bd-bcc9143cf0bf",
+    "c3eb0458-6e3a-88a7-9189-b9311ed287aa",
+    "a412204e-9ad0-8f48-c98f-ec0e3eb78611",
+    "55f6c5a3-b14c-8fcf-833b-03b716fc43da"
+  ],
+  "revisionSelectionPolicy": "CurrentOnly",
+  "ruleSetVersion": "scientific-validation-rules/1",
+  "policyVersion": "reconciliation-policy/1",
+  "offset": 0,
+  "pageSize": 50
+}
+
+### Persist a separate immutable prediction reconciliation run (201 Created)
+POST {{baseUrl}}/api/reconciliation/run
+Content-Type: application/json
+
+{
+  "workflow": "PredictionToExperiment",
+  "researchProgramId": "{{programId}}",
+  "discoveryCycleId": "{{cycle1Id}}",
+  "dataClassification": "Synthetic",
+  "evaluationPlanId": "{{planV1Id}}",
+  "predictionBatchId": "{{predictionBatch1Id}}",
+  "modelVersionId": "{{modelCompleteId}}",
+  "predictionRecordIds": [],
+  "nominationIds": [],
+  "experimentalImportBatchId": null,
+  "experimentalResultIds": [
+    "f281a766-d07f-8744-bc2a-691ef2e965e0",
+    "1c31d1e3-94bc-835e-86fe-e7ef8fb9c4f3",
+    "e062bc04-1279-309d-3466-71a8c9b32214",
+    "1392108a-e2bd-897a-bc39-855be8e16568",
+    "b40b4ee8-f216-87e9-a2f1-119554845ebf",
+    "7569ee27-af6c-8f55-e6bd-bcc9143cf0bf",
+    "c3eb0458-6e3a-48a7-9189-b9311ed287aa",
+    "a412204e-9ad0-ef48-c98f-ec0e3eb78611",
+    "55f6c5a3-b14c-8fcf-833b-03b716fc43da"
+  ],
+  "revisionSelectionPolicy": "CurrentOnly",
+  "ruleSetVersion": "scientific-validation-rules/1",
+  "policyVersion": "reconciliation-policy/1"
+}
+
+### Separate nomination-to-experiment workflow; no numerical score is created
+POST {{baseUrl}}/api/reconciliation/preview
+Content-Type: application/json
+
+{
+  "workflow": "NominationToExperiment",
+  "researchProgramId": "{{programId}}",
+  "discoveryCycleId": "{{cycle1Id}}",
+  "dataClassification": "Synthetic",
+  "evaluationPlanId": "{{planV1Id}}",
+  "predictionBatchId": null,
+  "modelVersionId": null,
+  "predictionRecordIds": [],
+  "nominationIds": ["{{nomination1Id}}"],
+  "experimentalImportBatchId": null,
+  "experimentalResultIds": ["f281a766-d07f-8744-bc2a-691ef2e965e0"],
+  "revisionSelectionPolicy": "ExplicitRecords",
+  "ruleSetVersion": "scientific-validation-rules/1",
+  "policyVersion": "reconciliation-policy/1",
+  "offset": 0,
+  "pageSize": 50
+}
+
+### List synthetic reconciliation runs (bounded page)
+GET {{baseUrl}}/api/reconciliation/runs?researchProgramId={{programId}}&discoveryCycleId={{cycle1Id}}&dataClassification=Synthetic&take=50
+
+### Get a run; set @runId from the prior POST response
+GET {{baseUrl}}/api/reconciliation/runs/{{runId}}
+
+### List run results; filters are optional
+GET {{baseUrl}}/api/reconciliation/runs/{{runId}}/results?matchState=ReviewRequired&eligibility=Unknown&offset=0&take=50
+
+### Get a persisted candidate result; set @resultId from the results response
+GET {{baseUrl}}/api/reconciliation/results/{{resultId}}
+
+### Error example: absent run returns 404 Problem Details
+GET {{baseUrl}}/api/reconciliation/runs/00000000-0000-8000-8000-000000000000/results

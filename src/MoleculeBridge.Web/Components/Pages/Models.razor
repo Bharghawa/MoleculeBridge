@@ -1,0 +1,294 @@
+@page "/models"
+@using MoleculeBridge.Core.Domain
+@using MoleculeBridge.Core.Scientific
+@using MoleculeBridge.Web.Services
+@inject IWorkspaceQueryService Workspace
+@inject IWebHostEnvironment Environment
+@inject ISyntheticModelComparisonService SyntheticComparison
+@inject ISyntheticComparisonViewService ComparisonView
+@inject WorkspaceSelectionState Selection
+
+<PageTitle>Model registry | MoleculeBridge</PageTitle>
+
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">Model governance</div>
+        <h1>Model registry</h1>
+        <p class="page-subtitle">Track provider-reported names, versions, score semantics, and evidence readiness without inferring missing metadata.</p>
+    </div>
+    <div class="field">
+        <label for="model-classification">Data mode</label>
+        <select id="model-classification" class="form-select" value="@_classification" @onchange="OnClassificationChanged">
+            <option value="@DataClassification.Synthetic">Synthetic</option>
+            <option value="@DataClassification.PublicHistorical">Public historical</option>
+        </select>
+    </div>
+</div>
+
+<div class="tabs" role="tablist" aria-label="Model sections">
+    <button class="tab-button" role="tab" aria-selected="@(_activeTab == "registry")" @onclick="ShowRegistry">Model Registry</button>
+    <button class="tab-button" role="tab" aria-selected="@(_activeTab == "center")" @onclick="ShowCenter">Model Center</button>
+</div>
+
+@if (_activeTab == "registry")
+{
+    <section class="panel">
+        <div class="panel-header">
+            <div>
+                <h2>Registered model versions</h2>
+                <p class="section-caption">Persisted version records only. Unknown fields remain unknown.</p>
+            </div>
+            <span class="badge @ClassificationBadge">@ClassificationLabel</span>
+        </div>
+        @if (_models is null)
+        {
+            <span class="spinner-inline">Loading model registry...</span>
+        }
+        else if (_models.Count == 0)
+        {
+            <div class="empty-state">
+                <strong>No registered model versions in this mode</strong>
+                Model versions appear after an import or local workflow explicitly records them.
+            </div>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="data-table">
+                    <thead>
+                        <tr><th>Provider</th><th>Model</th><th>Version</th><th>Score type</th><th>Direction</th><th>Endpoint / unit</th><th>Metadata</th><th>Classification</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var model in _models)
+                        {
+                            <tr>
+                                <td><strong>@DisplayText.StripSyntheticPrefix(model.Provider)</strong></td>
+                                <td>@DisplayText.StripSyntheticPrefix(model.Name)</td>
+                                <td>@(model.Version ?? "Not reported")</td>
+                                <td>@model.ScoreType</td>
+                                <td>@model.ScoreDirection</td>
+                                <td>@(model.Endpoint ?? "Not reported")<div class="muted">@((model.Unit is null) ? "Unit not reported" : model.Unit)</div></td>
+                                <td><span class="badge @(model.HasCompleteMetadata ? "good" : "warn")">@(model.HasCompleteMetadata ? "Core metadata present" : "Incomplete")</span></td>
+                                <td><span class="badge @(model.DataClassification == DataClassification.Synthetic ? "synthetic" : "historical")">@model.DataClassification</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+else
+{
+    <section class="panel" id="synthetic-execution">
+        <div class="panel-header">
+            <div>
+                <h2>Synthetic demonstration models</h2>
+                <p class="section-caption">Synthetic-only execution; real ESOL remains disabled.</p>
+            </div>
+            <span class="badge synthetic">Synthetic</span>
+        </div>
+        <div class="alert warning">
+            Generated descriptors and log-solubility values verify the software workflow only. Results are not validated molecular model performance.
+        </div>
+        <div class="model-demo-meta">
+            <div><span>Generated dataset</span><strong>@(_syntheticView?.Splits?.Total.ToString() ?? "N/A") compounds</strong><small>@(_syntheticView?.Splits is { } split ? $"{split.Training} training · {split.Validation} validation · {split.Test} held-out · {split.Excluded} excluded" : "Split details are not available")</small></div>
+            <div><span>Execution status</span><strong>@SyntheticExecutionStatus</strong><small>Held-out predictions use the same frozen evaluation plan.</small></div>
+            <div><span>Provenance</span><strong>@(_syntheticView?.GeneratorVersion ?? "synthetic-molecular-property-generator/1")</strong><small>Dataset SHA-256 <span class="mono" title="@_syntheticView?.DatasetSha256">@ShortDatasetHash</span></small></div>
+        </div>
+        <div class="model-execution-grid" aria-label="Synthetic model configurations">
+            <article class="model-card baseline">
+                <header><span class="legend-swatch baseline" aria-hidden="true"></span><div><h3>Training Mean</h3><p class="section-caption">Baseline · native C# model</p></div></header>
+                <dl class="model-config-list">
+                    <dt>Configuration</dt><dd>Mean of training-partition measurements; constant prediction.</dd>
+                    <dt>Version</dt><dd class="mono">@(_syntheticView?.Baseline?.ModelVersion ?? "Not executed")</dd>
+                    <dt>Held-out predictions</dt><dd>@(_syntheticView?.Baseline?.PredictionCount ?? 0)</dd>
+                </dl>
+            </article>
+            <article class="model-card candidate">
+                <header><span class="legend-swatch candidate" aria-hidden="true"></span><div><h3>KNN Regression</h3><p class="section-caption">Candidate · native C# model</p></div></header>
+                <dl class="model-config-list">
+                    <dt>Configuration</dt><dd>Training-only feature scaling; K selected by validation MAE.</dd>
+                    <dt>Version</dt><dd class="mono">@(_syntheticView?.Candidate?.ModelVersion ?? "Not executed")</dd>
+                    <dt>Held-out predictions</dt><dd>@(_syntheticView?.Candidate?.PredictionCount ?? 0)</dd>
+                </dl>
+            </article>
+        </div>
+        <details class="mt-16">
+            <summary>Dataset split and execution evidence</summary>
+            <p class="section-caption">Training and preprocessing use only the training partition. K is selected from validation data; test measurements are not used in fitting or model selection. Generated records without measurements are excluded, not treated as inactive.</p>
+            <p class="section-caption">Predictions pass through the standard import, validation, reconciliation and evaluation services. Held-out measurements are imported after prediction records.</p>
+        </details>
+        @if (_syntheticState is null)
+        {
+            <span class="spinner-inline">Checking persisted synthetic comparison...</span>
+        }
+        else if (_syntheticState.Completed)
+        {
+            @if (_syntheticResult is null)
+            {
+                <div class="alert success" role="status">
+                    Synthetic comparison already executed in this database. Persisted evidence is reused rather than overwritten.
+                </div>
+            }
+            <div class="button-row">
+                <a class="btn btn-primary" href="/evaluation">Compare model performance</a>
+                <a class="btn btn-outline" href="/workspace">Inspect generated predictions</a>
+            </div>
+        }
+        else if (_syntheticState.PartialStateDetected)
+        {
+            <div class="alert error" role="status">@_syntheticState.Message</div>
+        }
+        else
+        {
+            <div class="button-row">
+                <button class="btn btn-primary" @onclick="RunSyntheticAsync" disabled="@_syntheticBusy">Run synthetic TrainingMean + KNN</button>
+                @if (_syntheticBusy) { <span class="spinner-inline">Training, predicting, importing and evaluating...</span> }
+            </div>
+        }
+        @if (!string.IsNullOrWhiteSpace(_syntheticMessage))
+        {
+            <div class="alert @(_syntheticMessageIsError ? "error" : "success") mt-16" role="status">@_syntheticMessage</div>
+        }
+        @if (_syntheticResult is { } result)
+        {
+            <div class="run-summary mt-16">
+                <div class="summary-item"><span>Dataset rows</span><strong>@result.DatasetRowCount</strong></div>
+                <div class="summary-item"><span>Training</span><strong>@result.TrainingCount</strong></div>
+                <div class="summary-item"><span>Validation</span><strong>@result.ValidationCount</strong></div>
+                <div class="summary-item"><span>Held-out test</span><strong>@result.TestCount</strong></div>
+                <div class="summary-item"><span>Excluded (no measurement)</span><strong>@result.ExcludedCount</strong></div>
+                <div class="summary-item"><span>Predictions imported</span><strong>@result.PredictionImport.MappedRecordCount</strong></div>
+            </div>
+            <p class="section-caption">Selected K = @result.ModelRun.SelectedK · dataset SHA-256 <span class="mono">@result.DatasetSha256[..12]…</span> · generator @result.GeneratorVersion</p>
+        }
+    </section>
+
+    <div class="content-grid">
+        <section class="panel">
+            <div class="panel-header">
+                <div><h2>Local ESOL workflow</h2><p class="section-caption">Training-mean and KNN baselines; solubility is not potency.</p></div>
+                <span class="badge warn">Not ready</span>
+            </div>
+            @if (_esolFileExists)
+            {
+                <div class="alert warning">
+                    A candidate CSV is present locally, but its source identity and usage terms are not verified. Preview and execution stay disabled until those checks are completed.
+                </div>
+            }
+            else
+            {
+                <div class="alert warning">
+                    The expected public CSV is unavailable locally. No external download was attempted, and no real-data model run can be performed.
+                </div>
+            }
+            <ul class="check-list">
+                <li><span class="badge neutral">TrainingMean</span><span>Implemented algorithm: training-partition mean only. Synthetic registry entries come either from fixed fixtures or from the synthetic demonstration above, never from real data.</span></li>
+                <li><span class="badge neutral">KNN</span><span>Implemented algorithm: training-only standardized descriptors, K selected by validation MAE, held-out test predictions only. No real-data KNN version exists until a verified local ESOL workflow records one.</span></li>
+                <li><span class="cross-mark" aria-hidden="true">!</span><span>Verify exact source headers and file version.</span></li>
+                <li><span class="cross-mark" aria-hidden="true">!</span><span>Confirm license, attribution, and permitted local use.</span></li>
+                <li><span class="cross-mark" aria-hidden="true">!</span><span>Record checksum and source mapping before import.</span></li>
+                <li><span class="check-mark" aria-hidden="true">✓</span><span>Training-only feature fitting and held-out predictions are implemented.</span></li>
+                <li><span class="check-mark" aria-hidden="true">✓</span><span>Evaluation uses <code>log10(mol/L)</code>, separate from potency.</span></li>
+            </ul>
+            <div class="button-row mt-16">
+                <button class="btn btn-primary" disabled title="Source verification is incomplete">Preview local dataset</button>
+                <button class="btn btn-outline" disabled title="Source verification is incomplete">Run local baselines</button>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-header">
+                <div><h2>Real-data model run evidence</h2><p class="section-caption">No public-data runs are synthesized to fill this panel.</p></div>
+            </div>
+            <div class="empty-state">
+                <strong>Awaiting a verified local source</strong>
+                The ESOL workflow is available in code, but this workspace has no verified source import or persisted property-model run.
+            </div>
+            <div class="alert">
+                The synthetic demonstration above is the only executable model path in this workspace. Real ESOL execution stays disabled until an approved source file, its license and its checksum are verified locally; no download is attempted.
+            </div>
+            <a class="btn btn-outline" href="/evaluation">Open performance &amp; evidence</a>
+        </section>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? Tab { get; set; }
+
+    private DataClassification _classification = DataClassification.Synthetic;
+    private IReadOnlyList<ModelRegistryItem>? _models;
+    private bool _esolFileExists;
+    private string _activeTab = "registry";
+    private SyntheticModelComparisonState? _syntheticState;
+    private SyntheticComparisonView? _syntheticView;
+    private SyntheticModelComparisonResult? _syntheticResult;
+    private string? _syntheticMessage;
+    private bool _syntheticMessageIsError;
+    private bool _syntheticBusy;
+    private string SyntheticExecutionStatus => _syntheticState?.Completed == true
+        ? "Executed · persisted"
+        : _syntheticState?.PartialStateDetected == true
+            ? "Partial evidence · review required"
+            : _syntheticBusy ? "Executing models" : "Ready to run";
+    private string ShortDatasetHash => _syntheticView?.DatasetSha256 is { Length: > 12 } hash ? $"{hash[..12]}…" : "Not recorded";
+
+    private string ClassificationLabel => _classification == DataClassification.Synthetic ? "Synthetic" : "Public historical";
+    private string ClassificationBadge => _classification == DataClassification.Synthetic ? "synthetic" : "historical";
+
+    private void ShowRegistry() => _activeTab = "registry";
+    private void ShowCenter() => _activeTab = "center";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _classification = Selection.Classification;
+        _activeTab = string.Equals(Tab, "center", StringComparison.OrdinalIgnoreCase) ? "center" : "registry";
+        var esolPath = Path.GetFullPath(Path.Combine(
+            Environment.ContentRootPath, "..", "..", "data", "raw", "esol", "delaney-processed.csv"));
+        _esolFileExists = File.Exists(esolPath);
+        await LoadAsync();
+        _syntheticState = await SyntheticComparison.GetStateAsync(CancellationToken.None);
+        _syntheticView = await ComparisonView.GetAsync(CancellationToken.None);
+    }
+
+    private async Task OnClassificationChanged(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<DataClassification>(args.Value?.ToString(), out var parsed) && Enum.IsDefined(parsed))
+        {
+            _classification = parsed;
+            Selection.SetClassification(parsed);
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync() => _models = await Workspace.GetModelsAsync(_classification, CancellationToken.None);
+
+    private async Task RunSyntheticAsync()
+    {
+        _syntheticBusy = true;
+        _syntheticMessage = null;
+        try
+        {
+            _syntheticResult = await SyntheticComparison.RunAsync(CancellationToken.None);
+            Selection.SelectCohort(DataClassification.Synthetic, _syntheticResult.ResearchProgramId, _syntheticResult.DiscoveryCycleId);
+            _classification = DataClassification.Synthetic;
+            _syntheticMessage = $"Both models executed. {_syntheticResult.Evaluations.Count} evaluation runs were persisted against the same frozen plan.";
+            _syntheticMessageIsError = false;
+            await LoadAsync();
+            _syntheticView = await ComparisonView.GetAsync(CancellationToken.None);
+        }
+        catch (InvalidOperationException exception)
+        {
+            _syntheticMessage = exception.Message;
+            _syntheticMessageIsError = true;
+        }
+        finally
+        {
+            _syntheticBusy = false;
+            _syntheticState = await SyntheticComparison.GetStateAsync(CancellationToken.None);
+            _syntheticView = await ComparisonView.GetAsync(CancellationToken.None);
+        }
+    }
+}

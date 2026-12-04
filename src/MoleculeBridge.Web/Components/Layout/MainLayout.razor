@@ -1,0 +1,36 @@
+﻿@inherits LayoutComponentBase
+
+<div class="app-shell">
+    <aside class="sidebar">
+        <NavMenu />
+    </aside>
+
+    <div class="main-panel">
+        <header class="topbar">
+            <div class="topbar-context">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span>Local research workspace</span>
+                <span class="topbar-separator">/</span>
+                <span>Evidence-led discovery</span>
+            </div>
+            <span class="local-badge">LOCAL ONLY</span>
+        </header>
+
+        <main class="content-area">
+            <div class="page-frame">
+                @Body
+            </div>
+        </main>
+
+        <footer class="app-footer">
+            <span>MoleculeBridge</span>
+            <span>Independent proof of concept · No external data transfers</span>
+        </footer>
+    </div>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    An unhandled error has occurred.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss" aria-label="Dismiss">x</span>
+</div>

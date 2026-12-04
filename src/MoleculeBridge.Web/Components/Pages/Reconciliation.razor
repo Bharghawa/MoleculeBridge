@@ -1,0 +1,631 @@
+@page "/reconciliation"
+@using MoleculeBridge.Core.Domain
+@using MoleculeBridge.Core.Scientific
+@using MoleculeBridge.Web.Services
+@inject IWorkspaceQueryService Workspace
+@inject IReconciliationService ReconciliationService
+@inject WorkspaceSelectionState Selection
+
+<PageTitle>Reconciliation | MoleculeBridge</PageTitle>
+
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">Evidence matching</div>
+        <h1>Reconciliation center</h1>
+        <p class="page-subtitle">Create an immutable run that links model predictions or computational nominations to compatible experimental observations.</p>
+    </div>
+    <span class="badge @ClassificationBadge">@ClassificationLabel mode</span>
+</div>
+
+<div class="alert">
+    Reconciliation does not repair or override source evidence. Endpoint, assay, target, construct, classification, and revision mismatches remain explicit exclusions.
+</div>
+
+<div class="content-grid reconciliation-layout">
+    <section class="panel">
+        <div class="panel-header">
+            <div><h2>Configure a reconciliation run</h2><p class="section-caption">Inputs must belong to the selected program and data classification.</p></div>
+        </div>
+        <div class="toolbar reconciliation-scope-toolbar">
+            <div class="field">
+                <label for="rec-classification">Data mode</label>
+                <select id="rec-classification" class="form-select" value="@_classification" @onchange="OnClassificationChanged">
+                    <option value="@DataClassification.Synthetic">Synthetic</option>
+                    <option value="@DataClassification.PublicHistorical">Public historical</option>
+                </select>
+            </div>
+            <div class="field grow span-two">
+                <label for="rec-program">Research program</label>
+                <select id="rec-program" class="form-select" value="@_programId" title="@SelectedProgramFull" aria-label="Research program: @SelectedProgramFull" @onchange="OnProgramChanged">
+                    <option value="">Select a program</option>
+                    @foreach (var program in _programs)
+                    {
+                        <option value="@program.Id" title="@program.Name (@program.Key)">@DisplayText.StripSyntheticPrefix(program.Name) (@program.Key)@(program.Key == DemoCohortKey ? " — eligible demo cohort" : string.Empty)</option>
+                    }
+                </select>
+            </div>
+            <div class="field grow">
+                <label for="rec-cycle">Discovery cycle</label>
+                <select id="rec-cycle" class="form-select" value="@_cycleId" title="@SelectedCycleFull" aria-label="Discovery cycle: @SelectedCycleFull" @onchange="OnCycleChanged" disabled="@(_cycles.Count == 0)">
+                    <option value="">Select a cycle</option>
+                    @foreach (var cycle in _cycles)
+                    {
+                        <option value="@cycle.Id" title="@cycle.Name">@DisplayText.StripSyntheticPrefix(cycle.Name)</option>
+                    }
+                </select>
+            </div>
+            <div class="field grow span-two">
+                <label for="rec-plan">Evaluation plan version</label>
+                <select id="rec-plan" class="form-select" value="@_planId" title="@SelectedPlanFull" aria-label="Evaluation plan version: @SelectedPlanFull" @onchange="OnPlanChanged" disabled="@(_plans.Count == 0)">
+                    <option value="">Select a plan</option>
+                    @foreach (var plan in _plans)
+                    {
+                        <option value="@plan.Id" title="@plan.PlanKey v@(plan.Version) · @plan.Endpoint · @plan.Status">@plan.PlanKey v@(plan.Version) · @plan.Endpoint · @plan.Status</option>
+                    }
+                </select>
+            </div>
+            <div class="field">
+                <label for="rec-workflow">Input workflow</label>
+                <select id="rec-workflow" class="form-select" value="@_workflow" @onchange="OnWorkflowChanged">
+                    <option value="@ReconciliationWorkflow.PredictionToExperiment">Prediction to experiment</option>
+                    <option value="@ReconciliationWorkflow.NominationToExperiment">Nomination to experiment</option>
+                </select>
+            </div>
+        </div>
+        <details class="scope-details">
+            <summary>Full selected program, cycle and plan</summary>
+            <dl class="definition-list">
+                <dt>Research program</dt><dd>@SelectedProgramFull</dd>
+                <dt>Discovery cycle</dt><dd>@SelectedCycleFull</dd>
+                <dt>Evaluation plan</dt><dd>@SelectedPlanFull</dd>
+            </dl>
+        </details>
+
+        @if (_classification == DataClassification.Synthetic && SelectedProgramKey is { } selectedKey)
+        {
+            <div class="alert @(selectedKey == DemoCohortKey ? "success" : "warning")">
+                @if (selectedKey == DemoCohortKey)
+                {
+                    <span><strong>Eligible demonstration cohort selected.</strong> The synthetic held-out test population for the TrainingMean vs. KNN comparison, matched under one frozen plan.</span>
+                }
+                else
+                {
+                    <span>This synthetic cohort is a validation fixture and may be blocked by scientific rules by design. For the guided model comparison, select the program marked <em>eligible demo cohort</em>.</span>
+                }
+            </div>
+        }
+
+        @if (_workflow == ReconciliationWorkflow.PredictionToExperiment)
+        {
+            <div class="toolbar">
+                <div class="field grow">
+                    <label for="rec-prediction-batch">Prediction batch</label>
+                    <select id="rec-prediction-batch" class="form-select" value="@_predictionBatchId" @onchange="OnPredictionBatchChanged">
+                        <option value="">Select prediction batch</option>
+                        @foreach (var batch in _predictionBatches)
+                        {
+                            <option value="@batch.Id" title="@batch.Label">@DisplayText.StripSyntheticPrefix(batch.Label) · @(batch.ModelName ?? "Model unknown") @(batch.ModelVersion ?? string.Empty) · @batch.RecordCount records</option>
+                        }
+                    </select>
+                </div>
+                <div class="field grow">
+                    <label for="rec-experimental-batch">Experimental import batch</label>
+                    <select id="rec-experimental-batch" class="form-select" value="@_experimentalBatchId" @onchange="OnExperimentalBatchChanged">
+                        <option value="">Select experimental batch</option>
+                        @foreach (var batch in _experimentalBatches.Where(item => item.Status == ImportBatchStatus.Committed))
+                        {
+                            <option value="@batch.Id">@batch.FileName · @batch.RecordCount records</option>
+                        }
+                    </select>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="panel compact">
+                <div class="panel-header">
+                    <div><h3>Computational nominations</h3><p class="section-caption">Nominations carry no numerical score. Select source-backed nomination records for this cycle.</p></div>
+                    <button class="btn btn-outline" @onclick="ToggleAllNominations" disabled="@(_nominations.Count == 0)">Select all / clear</button>
+                </div>
+                @if (_nominations.Count == 0)
+                {
+                    <div class="empty-state"><strong>No nominations in this program and cycle</strong>Nomination-to-experiment runs need explicit nomination records.</div>
+                }
+                else
+                {
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead><tr><th>Select</th><th>Compound</th><th>Cycle</th><th>Participant</th><th>Status</th></tr></thead>
+                            <tbody>
+                                @foreach (var nomination in _nominations)
+                                {
+                                    <tr>
+                                        <td><input aria-label="Select nomination for @nomination.Compound" type="checkbox" checked="@_selectedNominationIds.Contains(nomination.Id)" @onchange="args => ToggleNomination(nomination.Id, args)" /></td>
+                                        <td><strong>@nomination.Compound</strong></td>
+                                        <td>@nomination.Cycle</td>
+                                        <td>@(nomination.NominatedBy ?? "Not reported")</td>
+                                        <td>@nomination.Status</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+            <div class="toolbar">
+                <div class="field grow">
+                    <label for="rec-experimental-batch-nomination">Experimental import batch</label>
+                    <select id="rec-experimental-batch-nomination" class="form-select" value="@_experimentalBatchId" @onchange="OnExperimentalBatchChanged">
+                        <option value="">Select experimental batch</option>
+                        @foreach (var batch in _experimentalBatches.Where(item => item.Status == ImportBatchStatus.Committed))
+                        {
+                            <option value="@batch.Id">@batch.FileName · @batch.RecordCount records</option>
+                        }
+                    </select>
+                </div>
+            </div>
+        }
+
+        <section class="panel compact">
+            <div class="panel-header">
+                <div>
+                    <h3>Experimental observations for selected cycle</h3>
+                    <p class="section-caption">Explicit result IDs prevent mixed-cycle batches from crossing the selected cycle boundary. Missing values remain N/A.</p>
+                </div>
+                <button class="btn btn-outline" @onclick="ToggleAllExperiments" disabled="@(_experimentalResults.Count == 0)">Select all / clear</button>
+            </div>
+            @if (_experimentalResults.Count == 0)
+            {
+                <div class="empty-state"><strong>No results for this batch and cycle</strong>Select another committed experimental import batch or cycle.</div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead><tr><th>Select</th><th>Compound</th><th>Endpoint</th><th>Original measurement</th><th>Qualifier</th><th>Replicate</th><th>Status</th></tr></thead>
+                        <tbody>
+                            @foreach (var observation in _experimentalResults)
+                            {
+                                <tr>
+                                    <td><input aria-label="Select observation for @observation.Compound" type="checkbox" checked="@_selectedExperimentalResultIds.Contains(observation.Id)" @onchange="args => ToggleExperimentalResult(observation.Id, args)" /></td>
+                                    <td><strong>@observation.Compound</strong></td>
+                                    <td>@observation.Endpoint</td>
+                                    <td class="mono">@(observation.OriginalValueText ?? (observation.OriginalValue?.ToString("G5", System.Globalization.CultureInfo.InvariantCulture) ?? "N/A")) @(observation.OriginalUnit ?? string.Empty)</td>
+                                    <td>@(observation.Qualifier?.ToString() ?? "Not stated")</td>
+                                    <td>@(observation.ReplicateNumber?.ToString() ?? "Not labeled")</td>
+                                    <td>@observation.OutcomeStatus</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+
+        <div class="button-row">
+            <button class="btn btn-outline" @onclick="PreviewAsync" disabled="@(!CanRun)">Preview matches</button>
+            <button class="btn btn-primary" @onclick="RunAsync" disabled="@(!CanRun)">Persist reconciliation run</button>
+            @if (_busy) { <span class="spinner-inline">Processing selected evidence...</span> }
+        </div>
+        @if (!string.IsNullOrWhiteSpace(_message))
+        {
+            <div class="alert @(_messageIsError ? "error" : "success") mt-16" role="status">@_message</div>
+        }
+        @if (_preview is not null)
+        {
+            <div class="mt-16">
+                <div class="panel-header"><div><h3>Preview summary</h3><p class="section-caption">Preview input hash: <span class="mono">@_preview.InputHash</span></p></div></div>
+                <div class="run-summary">
+                    <div class="summary-item"><span>Candidate pairs</span><strong>@_preview.Summary.CandidatePairCount</strong></div>
+                    <div class="summary-item"><span>Matched</span><strong>@_preview.Summary.MatchedCandidatePairCount</strong></div>
+                    <div class="summary-item"><span>Absolute-error eligible</span><strong>@_preview.Summary.AbsoluteErrorEligiblePairCount</strong></div>
+                    <div class="summary-item"><span>Incompatible</span><strong>@_preview.Summary.IncompatibleCandidatePairCount</strong></div>
+                    <div class="summary-item"><span>Unmatched predictions</span><strong>@_preview.Summary.UnmatchedPredictionRecordCount</strong></div>
+                    <div class="summary-item"><span>Unmatched observations</span><strong>@_preview.Summary.UnmatchedExperimentalObservationCount</strong></div>
+                    <div class="summary-item"><span>Ambiguous candidate pairs</span><strong>@_preview.Summary.AmbiguousCandidatePairCount</strong></div>
+                    <div class="summary-item"><span>Review required pairs</span><strong>@_preview.Summary.ReviewRequiredCandidatePairCount</strong></div>
+                </div>
+                <p class="section-caption">Counts describe candidate pairs and evidence records, not distinct compounds. Preview shows @_preview.Results.Count of @_preview.TotalResults results.</p>
+                @if (_preview.Results.Count > 0)
+                {
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead><tr><th>Match</th><th>Eligibility</th><th>Reason</th><th>Prediction</th><th>Observation</th><th>Target / assay findings</th></tr></thead>
+                            <tbody>
+                                @foreach (var result in _preview.Results)
+                                {
+                                    <tr>
+                                        <td>@result.MatchState</td>
+                                        <td><span class="badge @(result.AbsoluteErrorEligibility.Status == EligibilityStatus.Eligible ? "good" : "warn")">@result.AbsoluteErrorEligibility.Status</span></td>
+                                        <td><strong>@result.ReasonCode</strong><div class="muted">@result.Explanation</div></td>
+                                        <td>@FormatComparison(result.DerivedComparison?.PredictedValue ?? result.DerivedComparison?.PredictedNegativeLogMolar) @result.DerivedComparison?.ValueUnit</td>
+                                        <td>@FormatComparison(result.DerivedComparison?.ExperimentalValue ?? result.DerivedComparison?.ExperimentalNegativeLogMolar) @result.DerivedComparison?.ValueUnit</td>
+                                        <td>@result.ValidationFindings.Count findings</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        }
+    </section>
+
+    <aside class="stack">
+        <section class="panel">
+            <div class="panel-header"><div><h2>Run history</h2><p class="section-caption">Immutable persisted invocation records</p></div><button class="btn btn-outline" @onclick="LoadRunsAsync">Refresh</button></div>
+            @if (_runs is null || _runs.Results.Count == 0)
+            {
+                <div class="empty-state"><strong>No reconciliation runs</strong>A preview does not persist results. Persist a run to add it here.</div>
+            }
+            else
+            {
+                <div class="history-list">
+                    @foreach (var run in _runs.Results)
+                    {
+                        <button class="source-card compact text-start" @onclick="() => LoadRunResultsAsync(run.Id)">
+                            <div class="source-card-header"><h3>@run.Workflow · @run.CompletedAt.ToLocalTime().ToString("g")</h3><span class="badge @(run.DataClassification == DataClassification.Synthetic ? "synthetic" : "historical")">@run.DataClassification</span></div>
+                            <p class="mb-0">@run.Summary.MatchedCandidatePairCount matched candidate pairs · @run.Summary.AbsoluteErrorEligiblePairCount eligible</p>
+                            <div class="source-card-meta"><span>Plan v@(run.EvaluationPlanVersion) · @run.EngineVersion</span><span class="mono">@run.InputHash[..Math.Min(12, run.InputHash.Length)]…</span></div>
+                        </button>
+                    }
+                </div>
+            }
+        </section>
+        @if (_selectedRun is not null)
+        {
+            <section class="panel">
+                <div class="panel-header"><div><h2>Persisted run details</h2><p class="section-caption">Run @_selectedRun.Id</p></div></div>
+                <div class="run-summary">
+                    <div class="summary-item"><span>Predictions</span><strong>@_selectedRun.Summary.PredictionRecordsConsidered</strong></div>
+                    <div class="summary-item"><span>Nominations</span><strong>@_selectedRun.Summary.NominationsConsidered</strong></div>
+                    <div class="summary-item"><span>Observations</span><strong>@_selectedRun.Summary.ExperimentalObservationsConsidered</strong></div>
+                    <div class="summary-item"><span>Eligible pairs</span><strong>@_selectedRun.Summary.AbsoluteErrorEligiblePairCount</strong></div>
+                    <div class="summary-item"><span>Unmatched predictions</span><strong>@_selectedRun.Summary.UnmatchedPredictionRecordCount</strong></div>
+                    <div class="summary-item"><span>Unmatched observations</span><strong>@_selectedRun.Summary.UnmatchedExperimentalObservationCount</strong></div>
+                    <div class="summary-item"><span>Ambiguous pairs</span><strong>@_selectedRun.Summary.AmbiguousCandidatePairCount</strong></div>
+                    <div class="summary-item"><span>Incompatible pairs</span><strong>@_selectedRun.Summary.IncompatibleCandidatePairCount</strong></div>
+                </div>
+                @if (_results is { Results.Count: > 0 })
+                {
+                    <div class="preview-list">
+                        @foreach (var result in _results.Results)
+                        {
+                            <div class="preview-row"><span class="preview-location">@result.ReasonCode</span><span class="preview-values">@result.MatchState · @result.AbsoluteErrorEligibility · @(result.Reason ?? "No exclusion reason recorded")
+                                <details><summary>Result details</summary>Prediction: @result.PredictionRecordId<br />Observation: @result.ExperimentalResultId<br />Raw evidence: @result.RawSourceRecordId<br />Eligibility: @result.EligibilityDetailsJson<br />Comparison: @result.DerivedComparisonJson<br />Validation finding IDs: @result.ValidationFindingIdsJson</details>
+                            </span><span class="badge @(result.AbsoluteErrorEligibility == EligibilityStatus.Eligible ? "good" : "warn")">@result.AbsoluteErrorEligibility</span></div>
+                        }
+                    </div>
+                }
+            </section>
+        }
+    </aside>
+</div>
+
+@code {
+    private DataClassification _classification = DataClassification.Synthetic;
+    private ReconciliationWorkflow _workflow = ReconciliationWorkflow.PredictionToExperiment;
+    private IReadOnlyList<ProgramOption> _programs = [];
+    private IReadOnlyList<CycleOption> _cycles = [];
+    private IReadOnlyList<PlanOption> _plans = [];
+    private IReadOnlyList<PredictionBatchOption> _predictionBatches = [];
+    private IReadOnlyList<ImportBatchOption> _experimentalBatches = [];
+    private IReadOnlyList<ExperimentalResultOption> _experimentalResults = [];
+    private IReadOnlyList<NominationOption> _nominations = [];
+    private HashSet<Guid> _selectedNominationIds = [];
+    private HashSet<Guid> _selectedExperimentalResultIds = [];
+    private ReconciliationRunPage? _runs;
+    private ReconciliationPreview? _preview;
+    private ReconciliationRunSummary? _selectedRun;
+    private ReconciliationResultPage? _results;
+    private Guid? _programId;
+    private Guid? _cycleId;
+    private Guid? _planId;
+    private Guid? _predictionBatchId;
+    private Guid? _experimentalBatchId;
+    private string? _message;
+    private bool _messageIsError;
+    private bool _busy;
+
+    private const string DemoCohortKey = "SYN-MOLPROP-DEMO";
+    private string? SelectedProgramKey => _programs.FirstOrDefault(program => program.Id == _programId)?.Key;
+    private string SelectedProgramFull => _programs.FirstOrDefault(program => program.Id == _programId) is { } program
+        ? $"{DisplayText.StripSyntheticPrefix(program.Name)} ({program.Key})"
+        : "Not selected";
+    private string SelectedCycleFull => _cycles.FirstOrDefault(cycle => cycle.Id == _cycleId) is { } cycle
+        ? $"{DisplayText.StripSyntheticPrefix(cycle.Name)} ({cycle.SourceRoundKey})"
+        : "Not selected";
+    private string SelectedPlanFull => _plans.FirstOrDefault(plan => plan.Id == _planId) is { } plan
+        ? $"{plan.PlanKey} v{plan.Version} · {plan.Endpoint} · {plan.Status}"
+        : "Not selected";
+    private string ClassificationLabel => _classification == DataClassification.Synthetic ? "Synthetic" : "Public historical";
+    private string ClassificationBadge => _classification == DataClassification.Synthetic ? "synthetic" : "historical";
+    private bool CanRun => !_busy && _programId.HasValue && _cycleId.HasValue && _planId.HasValue
+        && _experimentalBatchId.HasValue
+        && _selectedExperimentalResultIds.Count > 0
+        && (_workflow == ReconciliationWorkflow.PredictionToExperiment
+            ? _predictionBatchId.HasValue
+            : _selectedNominationIds.Count > 0);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _classification = Selection.Classification;
+        await LoadProgramsAsync();
+        await LoadRunsAsync();
+    }
+
+    private async Task OnClassificationChanged(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<DataClassification>(args.Value?.ToString(), out var parsed) && Enum.IsDefined(parsed))
+        {
+            Selection.SetClassification(parsed);
+            _classification = parsed;
+            _programId = _cycleId = _planId = _predictionBatchId = _experimentalBatchId = null;
+            _preview = null;
+            ClearRunDetails();
+            await LoadProgramsAsync();
+            await LoadRunsAsync();
+        }
+    }
+
+    private async Task LoadProgramsAsync()
+    {
+        _programs = await Workspace.GetProgramsAsync(_classification, CancellationToken.None);
+        var preferred = (_classification == DataClassification.Synthetic
+                ? _programs.FirstOrDefault(program => program.Key == DemoCohortKey)?.Id
+                    ?? _programs.FirstOrDefault(program => program.Key == "SYN-PROPERTY-GOLDEN")?.Id
+                : null)
+            ?? _programs.FirstOrDefault()?.Id;
+        _programId = Selection.ResolveProgram(_programs, preferred);
+        Selection.SetProgram(_programId);
+        if (_programId is { } programId)
+        {
+            await LoadProgramChildrenAsync(programId);
+        }
+        else
+        {
+            _cycles = [];
+            _plans = [];
+            _predictionBatches = [];
+            _experimentalBatches = [];
+            _nominations = [];
+            _experimentalResults = [];
+            _selectedExperimentalResultIds = [];
+        }
+    }
+
+    private async Task OnProgramChanged(ChangeEventArgs args)
+    {
+        _programId = Guid.TryParse(args.Value?.ToString(), out var id) ? id : null;
+        Selection.SetProgram(_programId);
+        _preview = null;
+        ClearRunDetails();
+        if (_programId is { } programId)
+        {
+            await LoadProgramChildrenAsync(programId);
+        }
+        else
+        {
+            _cycleId = _planId = null;
+            _cycles = [];
+            _plans = [];
+            await LoadCycleChildrenAsync();
+        }
+        await LoadRunsAsync();
+    }
+
+    private async Task LoadProgramChildrenAsync(Guid programId)
+    {
+        _cycles = await Workspace.GetCyclesAsync(programId, CancellationToken.None);
+        _plans = await Workspace.GetPlansAsync(programId, CancellationToken.None);
+        _cycleId = Selection.ResolveCycle(_cycles, _cycles.FirstOrDefault()?.Id);
+        Selection.SetCycle(_cycleId);
+        _planId = _plans.FirstOrDefault(plan => plan.Status == EvaluationPlanStatus.Frozen)?.Id ?? _plans.FirstOrDefault()?.Id;
+        await LoadCycleChildrenAsync();
+    }
+
+    private async Task OnCycleChanged(ChangeEventArgs args)
+    {
+        _cycleId = Guid.TryParse(args.Value?.ToString(), out var id) ? id : null;
+        Selection.SetCycle(_cycleId);
+        _preview = null;
+        ClearRunDetails();
+        await LoadCycleChildrenAsync();
+        await LoadRunsAsync();
+    }
+
+    private async Task LoadCycleChildrenAsync()
+    {
+        if (_programId is not { } programId || _cycleId is not { } cycleId)
+        {
+            _predictionBatches = [];
+            _experimentalBatches = [];
+            _nominations = [];
+            _experimentalResults = [];
+            _selectedExperimentalResultIds = [];
+            _predictionBatchId = _experimentalBatchId = null;
+            return;
+        }
+
+        _predictionBatches = await Workspace.GetPredictionBatchesAsync(programId, cycleId, _classification, CancellationToken.None);
+        _experimentalBatches = await Workspace.GetImportBatchesAsync(programId, null, ImportKind.ExperimentalResults, _classification, CancellationToken.None);
+        _nominations = await Workspace.GetNominationsAsync(programId, cycleId, _classification, CancellationToken.None);
+        _predictionBatchId = _predictionBatches.FirstOrDefault()?.Id;
+        _experimentalBatchId = _experimentalBatches.FirstOrDefault(batch => batch.Status == ImportBatchStatus.Committed)?.Id;
+        _selectedNominationIds = _nominations.Select(item => item.Id).ToHashSet();
+        await LoadExperimentalResultsAsync();
+    }
+
+    private void OnPlanChanged(ChangeEventArgs args)
+    {
+        _planId = Guid.TryParse(args.Value?.ToString(), out var id) ? id : null;
+        _preview = null;
+    }
+
+    private void OnPredictionBatchChanged(ChangeEventArgs args)
+    {
+        _predictionBatchId = Guid.TryParse(args.Value?.ToString(), out var id) ? id : null;
+        _preview = null;
+    }
+
+    private async Task OnExperimentalBatchChanged(ChangeEventArgs args)
+    {
+        _experimentalBatchId = Guid.TryParse(args.Value?.ToString(), out var id) ? id : null;
+        _preview = null;
+        await LoadExperimentalResultsAsync();
+    }
+
+    private void OnWorkflowChanged(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<ReconciliationWorkflow>(args.Value?.ToString(), out var parsed) && Enum.IsDefined(parsed))
+        {
+            _workflow = parsed;
+            _preview = null;
+        }
+    }
+
+    private void ToggleNomination(Guid id, ChangeEventArgs args)
+    {
+        if (args.Value is true || string.Equals(args.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            _selectedNominationIds.Add(id);
+        }
+        else
+        {
+            _selectedNominationIds.Remove(id);
+        }
+        _preview = null;
+    }
+
+    private void ToggleAllNominations()
+    {
+        _selectedNominationIds = _selectedNominationIds.Count == _nominations.Count
+            ? []
+            : _nominations.Select(item => item.Id).ToHashSet();
+        _preview = null;
+    }
+
+    private async Task LoadExperimentalResultsAsync()
+    {
+        if (_programId is not { } programId || _cycleId is not { } cycleId || _experimentalBatchId is not { } batchId)
+        {
+            _experimentalResults = [];
+            _selectedExperimentalResultIds = [];
+            return;
+        }
+
+        _experimentalResults = await Workspace.GetExperimentalResultsAsync(
+            programId, cycleId, batchId, _classification, CancellationToken.None);
+        _selectedExperimentalResultIds = _experimentalResults.Select(item => item.Id).ToHashSet();
+    }
+
+    private void ToggleExperimentalResult(Guid id, ChangeEventArgs args)
+    {
+        if (args.Value is true || string.Equals(args.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            _selectedExperimentalResultIds.Add(id);
+        }
+        else
+        {
+            _selectedExperimentalResultIds.Remove(id);
+        }
+        _preview = null;
+    }
+
+    private void ToggleAllExperiments()
+    {
+        _selectedExperimentalResultIds = _selectedExperimentalResultIds.Count == _experimentalResults.Count
+            ? []
+            : _experimentalResults.Select(item => item.Id).ToHashSet();
+        _preview = null;
+    }
+
+    private async Task PreviewAsync()
+    {
+        await ExecuteAsync(async () =>
+        {
+            _preview = await ReconciliationService.PreviewAsync(BuildRequest(), 0, 100, CancellationToken.None);
+            _message = "Preview completed. Review all match states and eligibility reasons before persisting a run.";
+            _messageIsError = false;
+        });
+    }
+
+    private async Task RunAsync()
+    {
+        await ExecuteAsync(async () =>
+        {
+            var run = await ReconciliationService.RunAsync(BuildRequest(), CancellationToken.None);
+            _selectedRun = run;
+            _preview = null;
+            await LoadRunsAsync();
+            await LoadRunResultsAsync(run.Id);
+            _message = $"Reconciliation run {run.Id:D} persisted with {run.Summary.AbsoluteErrorEligiblePairCount} absolute-error-eligible pairs.";
+            _messageIsError = false;
+        });
+    }
+
+    private ReconciliationRequest BuildRequest() => new(
+        _workflow,
+        _programId ?? throw new InvalidOperationException("Select a research program."),
+        _cycleId ?? throw new InvalidOperationException("Select a discovery cycle."),
+        _classification,
+        _planId ?? throw new InvalidOperationException("Select an evaluation plan version."),
+        _workflow == ReconciliationWorkflow.PredictionToExperiment ? _predictionBatchId : null,
+        null,
+        [],
+        _workflow == ReconciliationWorkflow.NominationToExperiment ? _selectedNominationIds.Order().ToArray() : [],
+        null,
+        _selectedExperimentalResultIds.Order().ToArray(),
+        RevisionSelectionPolicy.CurrentOnly,
+        ScientificValidationEngine.RuleSetVersion,
+        ReconciliationPolicy.CurrentVersion);
+
+    private async Task ExecuteAsync(Func<Task> action)
+    {
+        _busy = true;
+        _message = null;
+        try
+        {
+            await action();
+        }
+        catch (ArgumentException exception)
+        {
+            _message = exception.Message;
+            _messageIsError = true;
+        }
+        catch (InvalidOperationException exception)
+        {
+            _message = exception.Message;
+            _messageIsError = true;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task LoadRunsAsync()
+    {
+        _runs = await ReconciliationService.GetRunsAsync(
+            new ReconciliationRunQuery(_programId, null, _classification, null, null, null, null, 0, 20),
+            CancellationToken.None);
+    }
+
+    private void ClearRunDetails()
+    {
+        _selectedRun = null;
+        _results = null;
+        _message = null;
+    }
+
+    private async Task LoadRunResultsAsync(Guid runId)
+    {
+        _selectedRun = await ReconciliationService.GetRunAsync(runId, CancellationToken.None);
+        _results = await ReconciliationService.GetResultsAsync(
+            new ReconciliationResultQuery(runId, null, null, null, 0, 100),
+            CancellationToken.None);
+    }
+
+    private static string FormatComparison(double? value) =>
+        value?.ToString("G5", System.Globalization.CultureInfo.InvariantCulture) ?? "N/A";
+}

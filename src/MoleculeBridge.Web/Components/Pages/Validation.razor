@@ -1,0 +1,405 @@
+@page "/validation"
+@using MoleculeBridge.Core.Domain
+@using MoleculeBridge.Core.Scientific
+@using MoleculeBridge.Web.Services
+@inject IWorkspaceQueryService Workspace
+@inject IScientificValidationService ValidationService
+@inject WorkspaceSelectionState Selection
+
+<PageTitle>Validation &amp; exceptions | MoleculeBridge</PageTitle>
+
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">Scientific quality controls</div>
+        <h1>Validation &amp; exceptions</h1>
+        <p class="page-subtitle">Run deterministic evidence checks, inspect rule outcomes, and follow source-linked findings without altering the underlying records.</p>
+    </div>
+    <span class="badge @ClassificationBadge">@ClassificationLabel mode</span>
+</div>
+
+<div class="content-grid">
+    <section class="panel">
+        <div class="panel-header">
+            <div><h2>Run validation</h2><p class="section-caption">Choose a program, source import, or both. Findings and run snapshots are append-only.</p></div>
+        </div>
+        <div class="toolbar">
+            <div class="field"><label for="finding-severity">Finding severity</label><select id="finding-severity" class="form-select" value="@_severity" @onchange="OnSeverityChanged"><option value="">All severities</option>@foreach (var severity in Enum.GetValues<FindingSeverity>()) { <option value="@severity">@severity</option> }</select></div>
+            <div class="field"><label for="finding-outcome">Rule outcome</label><select id="finding-outcome" class="form-select" value="@_outcome" @onchange="OnOutcomeChanged"><option value="">All outcomes</option>@foreach (var outcome in Enum.GetValues<ValidationOutcome>()) { <option value="@outcome">@outcome</option> }</select></div>
+            <div class="field grow"><label for="finding-rule">Rule code</label><select id="finding-rule" class="form-select" value="@_ruleCode" @onchange="OnRuleChanged"><option value="">All rules</option>@foreach (var rule in _rules) { <option value="@rule.Code">@rule.Code — @rule.Name</option> }</select></div>
+        </div>
+        <div class="toolbar">
+            <div class="field">
+                <label for="validation-mode">Data mode</label>
+                <select id="validation-mode" class="form-select" value="@_classification" @onchange="OnClassificationChanged">
+                    <option value="@DataClassification.Synthetic">Synthetic</option>
+                    <option value="@DataClassification.PublicHistorical">Public historical</option>
+                </select>
+            </div>
+            <div class="field grow">
+                <label for="validation-program">Program scope (optional)</label>
+                <select id="validation-program" class="form-select" value="@_programId" @onchange="OnProgramChanged">
+                    <option value="">All / import-only</option>
+                    @foreach (var program in _programs)
+                    {
+                        <option value="@program.Id" title="@program.Name">@DisplayText.StripSyntheticPrefix(program.Name)</option>
+                    }
+                </select>
+            </div>
+            <div class="field grow">
+                <label for="validation-import">Source import (optional)</label>
+                <select id="validation-import" class="form-select" value="@_importBatchId" @onchange="OnImportChanged">
+                    <option value="">No specific import</option>
+                    @foreach (var batch in _imports)
+                    {
+                        <option value="@batch.Id">@batch.FileName · @batch.Kind · @batch.Status</option>
+                    }
+                </select>
+            </div>
+            <div class="field grow">
+                <label for="validation-plan">Evaluation plan version (optional)</label>
+                <select id="validation-plan" class="form-select" value="@_planId" @onchange="OnPlanChanged">
+                    <option value="">No plan selected</option>
+                    @foreach (var plan in _plans)
+                    {
+                        <option value="@plan.Id">@plan.PlanKey v@(plan.Version) · @plan.Endpoint</option>
+                    }
+                </select>
+            </div>
+        </div>
+        <div class="button-row">
+            <button class="btn btn-outline" @onclick="PreviewAsync" disabled="@(!CanRun)">Preview findings</button>
+            <button class="btn btn-primary" @onclick="RunAsync" disabled="@(!CanRun)">Persist validation run</button>
+            @if (_busy) { <span class="spinner-inline">Evaluating rules...</span> }
+        </div>
+        @if (!string.IsNullOrWhiteSpace(_message))
+        {
+            <div class="alert @(_messageIsError ? "error" : "success") mt-16" role="status">@_message</div>
+        }
+        @if (_preview is not null)
+        {
+            <div class="mt-16">
+                <div class="panel-header"><div><h3>Validation preview</h3><p class="section-caption">Input hash: <span class="mono">@_preview.InputHash</span></p></div></div>
+                <div class="run-summary">
+                    <div class="summary-item"><span>Overall outcome</span><strong>@_preview.Result.OverallOutcome</strong></div>
+                    <div class="summary-item"><span>Passed</span><strong>@_preview.Result.PassedCount</strong></div>
+                    <div class="summary-item"><span>Warnings</span><strong>@_preview.Result.WarningCount</strong></div>
+                    <div class="summary-item"><span>Blocked</span><strong>@_preview.Result.BlockedCount</strong></div>
+                </div>
+                @if (_preview.Result.Findings.Count > 0)
+                {
+                    <div class="preview-list">
+                        @foreach (var finding in _preview.Result.Findings)
+                        {
+                            <div class="preview-row">
+                                <span class="preview-location">@finding.RuleCode</span>
+                                <span class="preview-values"><strong>@finding.RuleName</strong> · @finding.Message <br />Expected: @(finding.ExpectedValue ?? "Not specified") · Actual: @(finding.ActualValue ?? "Not available")</span>
+                                <span class="badge @(finding.Outcome == ValidationOutcome.Blocked ? "block" : finding.Outcome == ValidationOutcome.Passed ? "good" : "warn")">@finding.Outcome</span>
+                            </div>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <div class="empty-state">No applicable findings were produced for the selected scope.</div>
+                }
+            </div>
+        }
+    </section>
+
+    <aside class="stack">
+        <section class="panel">
+            <div class="panel-header"><div><h2>Validation history</h2><p class="section-caption">Persisted runs for the selected mode</p></div><button class="btn btn-outline" @onclick="LoadRunsAsync">Refresh</button></div>
+            @if (_runs.Count == 0)
+            {
+                <div class="empty-state"><strong>No validation runs</strong>Persist a run to capture its exact input hash and findings.</div>
+            }
+            else
+            {
+                <div class="stack">
+                    @foreach (var run in _runs)
+                    {
+                        <button class="source-card compact validation-run-card text-start" @onclick="() => LoadRunAsync(run.Id)">
+                            <div class="source-card-header"><span class="badge @OutcomeBadgeClass(run.Outcome)">@OutcomeLabel(run.Outcome)</span><span class="badge @(run.DataClassification == DataClassification.Synthetic ? "synthetic" : "historical")">@run.DataClassification</span></div>
+                            <p>@run.CompletedAt.ToLocalTime().ToString("g") · @run.FindingCount findings · rule checks, not failed-compound count</p>
+                            <p class="muted">@run.EngineVersion</p>
+                            <div class="source-card-meta"><span>Run ID: @run.Id</span><span>Scope: @(run.ProgramId?.ToString("N")[..8] ?? "Import only")</span></div>
+                        </button>
+                    }
+                </div>
+            }
+        </section>
+        @if (_selectedRun is not null)
+        {
+            <section class="panel">
+                <div class="panel-header"><div><h2>Selected run</h2><p class="section-caption">Immutable snapshot · @(_selectedRun.OverallOutcome?.ToString() ?? "Outcome unavailable")</p></div></div>
+                <dl class="definition-list">
+                    <dt>Rule set</dt><dd>@_selectedRun.RuleSetVersion</dd>
+                    <dt>Input hash</dt><dd class="mono">@_selectedRun.InputHash</dd>
+                    <dt>Started</dt><dd>@_selectedRun.StartedAt.ToLocalTime().ToString("g")</dd>
+                    <dt>Completed</dt><dd>@_selectedRun.CompletedAt.ToLocalTime().ToString("g")</dd>
+                </dl>
+            </section>
+        }
+    </aside>
+</div>
+
+<section class="panel">
+    <div class="panel-header">
+        <div><h2>Findings queue</h2><p class="section-caption">Source-linked exceptions and rule outcomes for @ClassificationLabel mode.</p></div>
+        <button class="btn btn-outline" @onclick="() => LoadFindingsAsync()">Refresh findings</button>
+    </div>
+    @if (_findings.Count == 0)
+    {
+        <div class="empty-state"><strong>No findings in this scope</strong>Choose a validation run to inspect its findings or run new checks.</div>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Rule</th><th>Severity / outcome</th><th>Finding</th><th>Expected / actual</th><th>Evidence references</th><th>Status</th></tr></thead>
+                <tbody>
+                    @foreach (var finding in _findings)
+                    {
+                        <tr>
+                            <td><strong>@finding.RuleCode</strong><div class="muted">@finding.RuleName · @finding.RuleVersion</div></td>
+                            <td><span class="badge @(finding.Severity is FindingSeverity.Error or FindingSeverity.Blocking ? "block" : "warn")">@finding.Severity</span><div class="mt-8"><span class="badge @OutcomeBadgeClass(finding.Outcome)">@OutcomeLabel(finding.Outcome)</span></div></td>
+                            <td>@finding.Message<div class="muted">@(finding.RecommendedAction ?? "No recommended action recorded")</div></td>
+                            <td>Expected: @(finding.ExpectedValue ?? "Not specified")<br />Actual: @(finding.ActualValue ?? "Not available")</td>
+                            <td>
+                                @if (finding.Evidence.Count == 0)
+                                {
+                                    <span class="muted">No record reference</span>
+                                }
+                                else
+                                {
+                                    @foreach (var evidence in finding.Evidence)
+                                    {
+                                        <div class="mono">@evidence.RecordType · @evidence.RecordId</div>
+                                    }
+                                }
+                            </td>
+                            <td><span class="badge neutral">@finding.Status</span><details><summary>Finding details</summary><div class="mono">ID: @finding.Id<br />Run: @finding.ValidationRunId<br />Plan: @finding.EvaluationPlanId<br />Import: @finding.ImportBatchId<br />Recorded: @finding.CreatedAt.ToString("O")</div></details></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="section-caption mt-16">First 100 matching findings. Filters apply before this limit; counts above describe the complete run, not this queue.</p>
+    }
+</section>
+
+<section class="panel">
+    <div class="panel-header"><div><h2>Rule catalog</h2><p class="section-caption">Rule version and applicability come from the validation engine.</p></div></div>
+    <div class="table-wrap">
+        <table class="data-table">
+            <thead><tr><th>Code</th><th>Rule</th><th>Version</th><th>Default severity</th><th>Applicability</th><th>Description</th></tr></thead>
+            <tbody>
+                @foreach (var rule in _rules)
+                {
+                    <tr><td class="mono">@rule.Code</td><td><strong>@rule.Name</strong></td><td class="mono">@rule.Version</td><td>@rule.DefaultSeverity</td><td>@rule.Applicability</td><td>@rule.Description</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <p class="section-caption mt-16">Review decisions are recorded separately and do not modify immutable findings. No review override is applied by this page.</p>
+</section>
+
+@code {
+    private DataClassification _classification = DataClassification.Synthetic;
+    private IReadOnlyList<ProgramOption> _programs = [];
+    private IReadOnlyList<ImportBatchOption> _allImports = [];
+    private IReadOnlyList<ImportBatchOption> _imports = [];
+    private IReadOnlyList<PlanOption> _plans = [];
+    private IReadOnlyList<ValidationRuleDescriptor> _rules = [];
+    private IReadOnlyList<ValidationFindingDetails> _findings = [];
+    private IReadOnlyList<ValidationRunOption> _runs = [];
+    private ScientificValidationPreview? _preview;
+    private ScientificValidationRunSummary? _selectedRun;
+    private Guid? _programId;
+    private Guid? _importBatchId;
+    private Guid? _planId;
+    private string? _message;
+    private bool _messageIsError;
+    private bool _busy;
+    private FindingSeverity? _severity;
+    private ValidationOutcome? _outcome;
+    private string? _ruleCode;
+
+    private string ClassificationLabel => _classification == DataClassification.Synthetic ? "Synthetic" : "Public historical";
+    private string ClassificationBadge => _classification == DataClassification.Synthetic ? "synthetic" : "historical";
+    private bool CanRun => !_busy && (_programId.HasValue || _importBatchId.HasValue);
+    private static string OutcomeLabel(ValidationOutcome? outcome) => outcome switch
+    {
+        ValidationOutcome.ReviewRequired => "Review required",
+        null => "Outcome unavailable",
+        _ => outcome?.ToString() ?? "Outcome unavailable"
+    };
+    private static string OutcomeBadgeClass(ValidationOutcome? outcome) => outcome switch
+    {
+        ValidationOutcome.Blocked => "block",
+        ValidationOutcome.ReviewRequired => "review",
+        ValidationOutcome.Warning => "warn",
+        ValidationOutcome.Passed => "good",
+        _ => "neutral"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _classification = Selection.Classification;
+        _rules = await ValidationService.GetRulesAsync(CancellationToken.None);
+        await LoadScopeAsync();
+        await LoadRunsAsync();
+        await LoadFindingsAsync();
+    }
+
+    private async Task OnClassificationChanged(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<DataClassification>(args.Value?.ToString(), out var parsed) && Enum.IsDefined(parsed))
+        {
+            Selection.SetClassification(parsed);
+            _classification = parsed;
+            _programId = _importBatchId = _planId = null;
+            _preview = null;
+            ClearSelectedRun();
+            await LoadScopeAsync();
+            await LoadRunsAsync();
+            await LoadFindingsAsync();
+        }
+    }
+
+    private async Task LoadScopeAsync()
+    {
+        _programs = await Workspace.GetProgramsAsync(_classification, CancellationToken.None);
+        // Without a remembered selection, default to the eligible synthetic demonstration cohort when present.
+        _programId = Selection.ResolveProgram(_programs,
+            _programs.FirstOrDefault(p => p.Key == "SYN-MOLPROP-DEMO")?.Id ?? _programs.FirstOrDefault()?.Id);
+        _allImports = await Workspace.GetRecentImportBatchesAsync(_classification, CancellationToken.None);
+        _imports = _allImports;
+        await LoadPlansAsync();
+    }
+
+    private async Task OnProgramChanged(ChangeEventArgs args)
+    {
+        _programId = Guid.TryParse(args.Value?.ToString(), out var id) ? id : null;
+        if (_programId is not null)
+        {
+            // "All / import-only" is a page-local scope and does not clear the shared cohort selection.
+            Selection.SetProgram(_programId);
+        }
+        await LoadPlansAsync();
+        _preview = null;
+        ClearSelectedRun();
+        await LoadFindingsAsync();
+    }
+
+    private async Task LoadPlansAsync()
+    {
+        _plans = _programId is { } id
+            ? await Workspace.GetPlansAsync(id, CancellationToken.None)
+            : [];
+        _planId = _plans.FirstOrDefault()?.Id;
+    }
+
+    private async Task OnImportChanged(ChangeEventArgs args)
+    {
+        _importBatchId = Guid.TryParse(args.Value?.ToString(), out var id) ? id : null;
+        _preview = null;
+        ClearSelectedRun();
+        await LoadFindingsAsync();
+    }
+
+    private void OnPlanChanged(ChangeEventArgs args)
+    {
+        _planId = Guid.TryParse(args.Value?.ToString(), out var id) ? id : null;
+        _preview = null;
+        _message = null;
+    }
+
+    private void ClearSelectedRun()
+    {
+        _selectedRun = null;
+        _message = null;
+    }
+
+    private async Task OnSeverityChanged(ChangeEventArgs args) { _severity = Enum.TryParse<FindingSeverity>(args.Value?.ToString(), out var value) ? value : null; await LoadFindingsAsync(); }
+    private async Task OnOutcomeChanged(ChangeEventArgs args) { _outcome = Enum.TryParse<ValidationOutcome>(args.Value?.ToString(), out var value) ? value : null; await LoadFindingsAsync(); }
+    private async Task OnRuleChanged(ChangeEventArgs args) { _ruleCode = string.IsNullOrWhiteSpace(args.Value?.ToString()) ? null : args.Value.ToString(); await LoadFindingsAsync(); }
+
+    private async Task PreviewAsync()
+    {
+        await ExecuteAsync(async () =>
+        {
+            _preview = await ValidationService.PreviewAsync(BuildRequest(), CancellationToken.None);
+            _message = "Validation preview completed. Findings are not persisted until you run validation.";
+            _messageIsError = false;
+        });
+    }
+
+    private async Task RunAsync()
+    {
+        await ExecuteAsync(async () =>
+        {
+            var run = await ValidationService.RunAsync(BuildRequest(), CancellationToken.None);
+            _selectedRun = run;
+            _preview = null;
+            await LoadRunsAsync();
+            await LoadFindingsAsync(run.Id);
+            _message = $"Validation run {run.Id:D} persisted with {run.BlockedCount} blocked, {run.WarningCount} warning and {run.ReviewRequiredCount} review-required findings.";
+            _messageIsError = false;
+        });
+    }
+
+    private ScientificValidationRequest BuildRequest() =>
+        new(_classification, _programId, _importBatchId, _planId);
+
+    private async Task ExecuteAsync(Func<Task> action)
+    {
+        _busy = true;
+        _message = null;
+        try
+        {
+            await action();
+        }
+        catch (ArgumentException exception)
+        {
+            _message = exception.Message;
+            _messageIsError = true;
+        }
+        catch (InvalidOperationException exception)
+        {
+            _message = exception.Message;
+            _messageIsError = true;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task LoadRunsAsync() =>
+        _runs = await Workspace.GetValidationRunsAsync(_classification, 20, CancellationToken.None);
+
+    private async Task LoadFindingsAsync(Guid? runId = null)
+    {
+        _findings = await ValidationService.GetFindingsAsync(
+            new ValidationFindingQuery(
+                _selectedRun is null ? _programId : null,
+                _selectedRun is null ? _importBatchId : null,
+                runId ?? _selectedRun?.Id,
+                _ruleCode,
+                _severity,
+                _outcome,
+                _classification,
+                100),
+            CancellationToken.None);
+    }
+
+    private async Task LoadRunAsync(Guid runId)
+    {
+        _selectedRun = await ValidationService.GetRunAsync(runId, CancellationToken.None);
+        if (_selectedRun is not null)
+        {
+            await LoadFindingsAsync(runId);
+        }
+    }
+}

@@ -1,0 +1,903 @@
+@page "/evaluation"
+@using System.Text.Json
+@using System.Globalization
+@using MoleculeBridge.Core.Domain
+@using MoleculeBridge.Core.Scientific
+@using MoleculeBridge.Web.Services
+@inject IWorkspaceQueryService Workspace
+@inject IReconciliationService ReconciliationService
+@inject IEvaluationService EvaluationService
+@inject ISyntheticComparisonViewService ComparisonView
+@inject WorkspaceSelectionState Selection
+
+<PageTitle>Performance &amp; evidence | MoleculeBridge</PageTitle>
+
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">Reproducible evaluation</div>
+        <h1>Performance &amp; evidence</h1>
+        <p class="page-subtitle">Evaluate only eligible records using the exact frozen plan and reconciliation snapshot. Every metric reports its denominator and exclusions.</p>
+    </div>
+    <span class="badge @ClassificationBadge">@ClassificationLabel mode</span>
+</div>
+
+<div class="alert warning">
+    @(_classification == DataClassification.Synthetic ? "Synthetic software-test results are not real scientific model performance." : "Historical replay is not prospective validation.") Missing results are not treated as inactive, and unavailable metrics are reported as N/A.
+</div>
+
+@if (_classification == DataClassification.Synthetic)
+{
+    <section class="panel model-comparison-summary" id="model-comparison" aria-labelledby="model-comparison-title">
+        <div class="panel-header">
+            <div>
+                <h2 id="model-comparison-title">Synthetic model comparison: TrainingMean vs. KNN</h2>
+                <p class="section-caption">Both models were executed by the native C# engine and evaluated on the identical held-out population under one frozen plan.</p>
+            </div>
+            <span class="badge synthetic">Synthetic demonstration</span>
+        </div>
+        @if (_comparison is null)
+        {
+            <span class="spinner-inline">Loading persisted comparison...</span>
+        }
+        else if (_comparison.Baseline is null || _comparison.Candidate is null)
+        {
+            <div class="empty-state">
+                <strong>@(_comparison.State.PartialStateDetected ? "Synthetic comparison is incomplete" : "Synthetic comparison not yet executed")</strong>
+                @_comparison.State.Message
+                <div class="button-row mt-16"><a class="btn btn-primary" href="/models?tab=center">Go to Model Center to run the synthetic models</a></div>
+            </div>
+        }
+        else
+        {
+            var baseline = _comparison.Baseline;
+            var candidate = _comparison.Candidate;
+            <div class="alert warning demo-notice" role="note">
+                <strong>Synthetic-data software demonstration.</strong> Descriptors and log-solubility values are generated. These numbers show that the evaluation workflow computes correct metrics; they are not validated molecular model performance and must not be cited as such.
+            </div>
+            <div class="run-summary evaluation-summary">
+                <div class="summary-item"><span>Held-out cohort</span><strong title="@_comparison.CycleName">@_comparison.Pairs.Count paired records</strong></div>
+                <div class="summary-item"><span>Frozen plan</span><strong title="@FullPlanLabel">v@(_comparison.PlanVersion) · @_comparison.PlanStatus</strong></div>
+                @if (_comparison.Splits is { } splits)
+                {
+                    <div class="summary-item"><span>Dataset / train / validation / test</span><strong>@splits.Total / @splits.Training / @splits.Validation / @splits.Test</strong></div>
+                    <div class="summary-item"><span>Excluded · no measurement</span><strong>@splits.Excluded</strong></div>
+                }
+            </div>
+            <details class="evaluation-context">
+                <summary>Full plan and dataset details</summary>
+                <dl class="definition-list">
+                    <dt>Evaluation plan</dt><dd>@FullPlanLabel</dd>
+                    <dt>Cohort</dt><dd>@_comparison.CycleName</dd>
+                    <dt>Dataset generator</dt><dd>@(_comparison.GeneratorVersion ?? "Not recorded")</dd>
+                    <dt>Dataset SHA-256</dt><dd class="mono">@(_comparison.DatasetSha256 ?? "Not recorded")</dd>
+                    <dt>Measurement unit</dt><dd>@(_comparison.Unit ?? "Not reported")</dd>
+                </dl>
+            </details>
+
+            <div class="comparison-grid">
+                @foreach (var column in new[] { baseline, candidate })
+                {
+                    <article class="model-card @(column.Role == "Baseline" ? "baseline" : "candidate")">
+                        <header>
+                            <span class="legend-swatch @(column.Role == "Baseline" ? "baseline" : "candidate")" aria-hidden="true"></span>
+                            <div>
+                                <h3>@column.ModelName</h3>
+                                <p class="section-caption">@(column.Role == "Baseline" ? "Baseline" : "Candidate") · version @(column.ModelVersion ?? "not reported") · @column.PredictionCount predictions</p>
+                            </div>
+                        </header>
+                        <dl class="model-metrics">
+                            @foreach (var name in MetricOrder)
+                            {
+                                var metric = column.Metric(name);
+                                <div>
+                                    <dt>@MetricLabel(name)</dt>
+                                    <dd>
+                                        <strong>@Format(metric?.Value)</strong>
+                                        @if (metric is { Value: null })
+                                        {
+                                            <span class="muted" title="@metric.UnavailableReason">@DisplayText.DescribeReason(metric.UnavailableReason)</span>
+                                        }
+                                        else if (metric is not null)
+                                        {
+                                            <span class="muted">n = @metric.Denominator</span>
+                                        }
+                                    </dd>
+                                </div>
+                            }
+                            <div>
+                                <dt>Evaluation coverage</dt>
+                                <dd><strong>@(column.Report?.AbsoluteErrorEligiblePairCount ?? 0) / @(column.Report?.ReconciliationResultCount ?? 0)</strong><span class="muted">eligible / reconciled records</span></dd>
+                            </div>
+                        </dl>
+                        <div class="button-row">
+                            <a class="btn btn-outline" href="@($"/api/evaluations/runs/{column.EvaluationRunId:D}/evidence")" data-enhance-nav="false" download="@($"moleculebridge-synthetic-{column.ModelName}-evidence.json")">Download @column.ModelName evidence (JSON)</a>
+                        </div>
+                    </article>
+                }
+            </div>
+
+            <section id="comparison-charts" class="comparison-analysis">
+            <div class="content-grid mt-16">
+                <div>
+                    <h3>Error metrics on a shared scale</h3>
+                    <div class="chart-wrap">
+                        <svg viewBox="0 0 460 190" role="img" aria-label="Grouped bar chart of MAE and RMSE for TrainingMean and KNN on one shared scale.">
+                            @{ var barMax = SharedErrorMaximum(); var row = 0; }
+                            @foreach (var name in new[] { "MAE", "RMSE" })
+                            {
+                                <g><text x="0" y="@(28 + row * 84)" class="chart-label">@name</text></g>
+                                @foreach (var column in new[] { baseline, candidate })
+                                {
+                                    var value = column.Metric(name)?.Value;
+                                    var y = 36 + row * 84 + (column.Role == "Baseline" ? 0 : 26);
+                                    @if (value is { } barValue && barMax > 0)
+                                    {
+                                        var width = 330 * barValue / barMax;
+                                        <g>
+                                            <rect x="0" y="@y" width="@width.ToString("F2", CultureInfo.InvariantCulture)" height="20" rx="3" class="@(column.Role == "Baseline" ? "bar-baseline" : "bar-candidate")">
+                                                <title>@column.ModelName @name: @Format(barValue)</title>
+                                            </rect>
+                                            <text x="@((width + 6).ToString("F2", CultureInfo.InvariantCulture))" y="@(y + 15)" class="chart-label">@column.ModelName @Format(barValue)</text>
+                                        </g>
+                                    }
+                                    else
+                                    {
+                                        <g><text x="0" y="@(y + 15)" class="chart-label">@column.ModelName: N/A</text></g>
+                                    }
+                                }
+                                row++;
+                            }
+                        </svg>
+                        <div class="chart-caption">Bars for both models share one axis starting at 0 (maximum @Format(barMax) @_comparison.Unit). Lower is better.</div>
+                    </div>
+                </div>
+                <div>
+                    <h3>Baseline comparison (KNN − TrainingMean)</h3>
+                    @if (_comparison.Comparison is not { } comparison)
+                    {
+                        <div class="empty-state"><strong>Comparison unavailable</strong>No persisted comparison could be loaded.</div>
+                    }
+                    else
+                    {
+                        <span class="badge @(comparison.Comparable ? "good" : "warn")">@(comparison.Comparable ? "Comparable: identical eligible population" : "Not comparable")</span>
+                        @if (comparison.UnavailableReason is { } reason)
+                        {
+                            <p class="muted-copy">@DisplayText.DescribeReason(reason)</p>
+                            <details><summary>Technical reason</summary><span class="mono">@reason</span></details>
+                        }
+                        <div class="table-wrap mt-16">
+                            <table class="data-table compact">
+                                <thead><tr><th>Metric</th><th>TrainingMean</th><th>KNN</th><th>Difference</th></tr></thead>
+                                <tbody>
+                                    @foreach (var metric in comparison.Metrics.Where(item => MetricOrder.Contains(item.Name)))
+                                    {
+                                        <tr>
+                                            <td>@MetricLabel(metric.Name)</td>
+                                            <td class="mono">@Format(metric.BaselineValue)</td>
+                                            <td class="mono">@Format(metric.CandidateValue)</td>
+                                            <td class="mono">
+                                                @Format(metric.Difference)
+                                                @if (metric.UnavailableReason is { } metricReason)
+                                                {
+                                                    <div class="muted" title="@metricReason">@DisplayText.DescribeReason(metricReason)</div>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                        <p class="section-caption">For MAE and RMSE a negative difference means KNN had lower error on this synthetic population. Differences are reported exactly as calculated; neither model is favoured.</p>
+                    }
+                </div>
+            </div>
+
+            <h3 class="mt-16">Predicted vs. measured (held-out test, shared axes)</h3>
+            <div class="chart-wrap">
+                <svg viewBox="0 0 560 360" role="img" aria-label="@($"Scatter plot of {_comparison.Pairs.Count} held-out compounds, measured on the vertical axis and predictions of both models on the horizontal axis.")">
+                    <line x1="@PlotLeft" y1="@PlotTop" x2="@PlotLeft" y2="@PlotBottom" class="chart-axis" />
+                    <line x1="@PlotLeft" y1="@PlotBottom" x2="@PlotRight" y2="@PlotBottom" class="chart-axis" />
+                    <line x1="@PlotLeft" y1="@PlotBottom" x2="@PlotRight" y2="@PlotTop" class="chart-grid" stroke-dasharray="4 4" />
+                    @foreach (var tick in AxisTicks())
+                    {
+                        <g>
+                            <line x1="@PlotLeft" y1="@ScatterY(tick)" x2="@PlotRight" y2="@ScatterY(tick)" class="chart-grid" />
+                            <text x="@(PlotLeft - 6)" y="@(ScatterY(tick) + 4)" text-anchor="end" class="chart-label">@tick.ToString("0.#", CultureInfo.InvariantCulture)</text>
+                            <text x="@ScatterX(tick)" y="@(PlotBottom + 16)" text-anchor="middle" class="chart-label">@tick.ToString("0.#", CultureInfo.InvariantCulture)</text>
+                        </g>
+                    }
+                    @foreach (var pair in _comparison.Pairs)
+                    {
+                        @if (pair.BaselinePredicted is { } meanPrediction)
+                        {
+                            <rect x="@(ScatterX(meanPrediction) - 4)" y="@(ScatterY(pair.Measured) - 4)" width="8" height="8" class="point-baseline">
+                                <title>@pair.Label · TrainingMean predicted @Format(meanPrediction), measured @Format(pair.Measured)</title>
+                            </rect>
+                        }
+                        @if (pair.CandidatePredicted is { } knnPrediction)
+                        {
+                            <circle cx="@ScatterX(knnPrediction)" cy="@ScatterY(pair.Measured)" r="4.5" class="point-candidate">
+                                <title>@pair.Label · KNN predicted @Format(knnPrediction), measured @Format(pair.Measured)</title>
+                            </circle>
+                        }
+                    }
+                    <text x="@((PlotLeft + PlotRight) / 2)" y="352" text-anchor="middle" class="chart-label">Predicted (@_comparison.Unit)</text>
+                    <text x="14" y="@((PlotTop + PlotBottom) / 2)" text-anchor="middle" transform="@($"rotate(-90 14 {(PlotTop + PlotBottom) / 2})")" class="chart-label">Measured (@_comparison.Unit)</text>
+                </svg>
+                <div class="chart-legend">
+                    <span><span class="legend-swatch baseline" aria-hidden="true"></span>TrainingMean (squares)</span>
+                    <span><span class="legend-swatch candidate" aria-hidden="true"></span>KNN (circles)</span>
+                    <span>Dashed line: perfect agreement (y = x)</span>
+                </div>
+                <div class="chart-caption">Both series use the same axis range. TrainingMean predicts one constant value, so its points stack in a single vertical column; overlapping markers are drawn semi-transparent and are not jittered.</div>
+            </div>
+            </section>
+
+            <section id="largest-discrepancies" class="discrepancy-section">
+            <h3 class="mt-16">Largest prediction discrepancies</h3>
+            <p class="section-caption">Top @LargestDiscrepancies.Count held-out compounds ranked by the largest absolute error of either model. Error = predicted − measured.</p>
+            <div class="table-wrap">
+                <table class="data-table compact">
+                    <thead><tr><th>Compound</th><th>Measured</th><th>TrainingMean</th><th>Error</th><th>KNN</th><th>Error</th></tr></thead>
+                    <tbody>
+                        @foreach (var pair in LargestDiscrepancies)
+                        {
+                            <tr>
+                                <td><strong>@pair.Label</strong></td>
+                                <td class="mono">@Format(pair.Measured)</td>
+                                <td class="mono">@Format(pair.BaselinePredicted)</td>
+                                <td class="mono">@Format(pair.BaselineError)</td>
+                                <td class="mono">@Format(pair.CandidatePredicted)</td>
+                                <td class="mono">@Format(pair.CandidateError)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            </section>
+
+            <details class="mt-16">
+                <summary>All @_comparison.Pairs.Count individual prediction errors (included records)</summary>
+                <div class="table-wrap">
+                    <table class="data-table compact">
+                        <thead><tr><th>Compound</th><th>Measured</th><th>TrainingMean</th><th>Error</th><th>KNN</th><th>Error</th></tr></thead>
+                        <tbody>
+                            @foreach (var pair in _comparison.Pairs)
+                            {
+                                <tr>
+                                    <td>@pair.Label</td>
+                                    <td class="mono">@Format(pair.Measured)</td>
+                                    <td class="mono">@Format(pair.BaselinePredicted)</td>
+                                    <td class="mono">@Format(pair.BaselineError)</td>
+                                    <td class="mono">@Format(pair.CandidatePredicted)</td>
+                                    <td class="mono">@Format(pair.CandidateError)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+
+            <details class="mt-16" open="@(_comparison.Exclusions.Count > 0)">
+                <summary>Excluded records (@_comparison.Exclusions.Count reconciliation results)</summary>
+                @if (_comparison.Exclusions.Count == 0)
+                {
+                    <p class="section-caption">No reconciliation results were excluded from either held-out evaluation. Generated rows with no measurement were excluded earlier by the split (@(_comparison.Splits?.Excluded.ToString(CultureInfo.InvariantCulture) ?? "N/A") rows) and are not counted as inactive.</p>
+                }
+                else
+                {
+                    <div class="table-wrap">
+                        <table class="data-table compact">
+                            <thead><tr><th>Compound</th><th>Model</th><th>Reason</th></tr></thead>
+                            <tbody>
+                                @foreach (var exclusion in _comparison.Exclusions)
+                                {
+                                    <tr><td>@exclusion.Label</td><td>@exclusion.ModelName</td><td>@(exclusion.Reason ?? DisplayText.DescribeReason(exclusion.ReasonCode))<div class="muted mono">@exclusion.ReasonCode</div></td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </details>
+        }
+    </section>
+}
+
+<div class="content-grid">
+    <section class="panel">
+        <div class="panel-header"><div><h2>Run evaluation</h2><p class="section-caption">Evaluation is bound to the exact plan version and reconciliation input hash.</p></div></div>
+        <div class="toolbar">
+            <div class="field">
+                <label for="evaluation-mode">Data mode</label>
+                <select id="evaluation-mode" class="form-select" value="@_classification" @onchange="OnClassificationChanged">
+                    <option value="@DataClassification.Synthetic">Synthetic</option>
+                    <option value="@DataClassification.PublicHistorical">Public historical</option>
+                </select>
+            </div>
+            <div class="field grow">
+                <label for="evaluation-reconciliation">Reconciliation snapshot</label>
+                <select id="evaluation-reconciliation" class="form-select" value="@_reconciliationRunId" @onchange="OnReconciliationChanged">
+                    <option value="">Select a reconciliation run</option>
+                    @foreach (var run in _reconciliationRuns)
+                    {
+                        <option value="@run.Id">@run.Workflow · plan v@(run.EvaluationPlanVersion) · @run.CompletedAt.ToLocalTime().ToString("g") · @run.Summary.AbsoluteErrorEligiblePairCount eligible</option>
+                    }
+                </select>
+            </div>
+            <div class="field grow">
+                <label for="evaluation-plan">Exact evaluation plan</label>
+                <select id="evaluation-plan" class="form-select" value="@_planId" @onchange="OnPlanChanged" disabled="@(_plans.Count == 0)">
+                    <option value="">Select frozen plan version</option>
+                    @foreach (var plan in _plans)
+                    {
+                        <option value="@plan.Id">@plan.PlanKey v@(plan.Version) · @plan.Endpoint · @plan.Status</option>
+                    }
+                </select>
+            </div>
+        </div>
+        <div class="button-row">
+            <button class="btn btn-outline" @onclick="PreviewAsync" disabled="@(!CanRun)">Preview metrics</button>
+            <button class="btn btn-primary" @onclick="RunAsync" disabled="@(!CanRun)">Persist evaluation run</button>
+            @if (_busy) { <span class="spinner-inline">Evaluating eligible evidence...</span> }
+        </div>
+        @if (!string.IsNullOrWhiteSpace(_message))
+        {
+            <div class="alert @(_messageIsError ? "error" : "success") mt-16" role="status">@_message</div>
+        }
+        @if (_report is not null)
+        {
+            <div class="mt-16">
+                <div class="panel-header">
+                    <div><h3>@(_selectedEvaluationRun is null ? "Evaluation preview" : "Persisted evaluation")</h3><p class="section-caption">Plan v@(_report.EvaluationPlanVersion) · @_report.EngineVersion · input hash <span class="mono">@_report.InputHash</span></p></div>
+                    <span class="badge @(_report.DataClassification == DataClassification.Synthetic ? "synthetic" : "historical")">@_report.DataClassification</span>
+                </div>
+                <div class="run-summary">
+                    <div class="summary-item"><span>Reconciliation records</span><strong>@_report.ReconciliationResultCount</strong></div>
+                    <div class="summary-item"><span>Absolute-error eligible</span><strong>@_report.AbsoluteErrorEligiblePairCount</strong></div>
+                    <div class="summary-item"><span>Ranking eligible</span><strong>@_report.RankingEligiblePairCount</strong></div>
+                    <div class="summary-item"><span>Outcome cohort</span><strong>@_report.OutcomeCoverage.NominationRecordCount</strong></div>
+                </div>
+                <p class="section-caption">Exact-pair coverage: @_report.AbsoluteErrorEligiblePairCount / @_report.ReconciliationResultCount reconciliation candidate records (not distinct compounds). Ranking eligibility is a separate gate; target-free property scores with unknown direction do not enter ranking metrics.</p>
+                @if (_report.OutcomeCoverage.UnavailableReason is { } coverageReason)
+                {
+                    <p class="section-caption">Nomination/outcome coverage: N/A — @coverageReason</p>
+                }
+                else
+                {
+                    @foreach (var metric in new[] { _report.OutcomeCoverage.TestedPerNomination, _report.OutcomeCoverage.EvaluablePerNomination })
+                    {
+                        <p class="section-caption">@metric.Name: @(metric.Value?.ToString("G5", CultureInfo.InvariantCulture) ?? "N/A") · @metric.Numerator / @metric.Denominator · @metric.UnavailableReason</p>
+                    }
+                }
+                <p class="section-caption">Exclusions: @(_report.EvidenceCompletenessReasons.Count == 0 ? "None for exact-pair metrics." : string.Join(", ", _report.EvidenceCompletenessReasons.Select(reason => $"{reason.Code}: {reason.Count}")))</p>
+                <div class="metric-list">
+                    @foreach (var metric in _report.Metrics)
+                    {
+                        <div class="metric-row">
+                            <span class="metric-name">@metric.Name</span>
+                            <span class="metric-value">@(metric.Value is { } value ? value.ToString("G5", CultureInfo.InvariantCulture) : "N/A") @metric.Unit</span>
+                            <span class="metric-meta">Numerator @metric.Numerator · denominator @metric.Denominator · @metric.Method@(metric.UnavailableReason is null ? string.Empty : $" · {metric.UnavailableReason}")</span>
+                        </div>
+                    }
+                </div>
+                @if (ErrorMetrics.Count > 0)
+                {
+                    <div class="chart-wrap mt-16">
+                        <svg viewBox="0 0 460 132" role="img" aria-label="Bar chart showing measured MAE and RMSE metrics from this evaluation run.">
+                            @for (var index = 0; index < ErrorMetrics.Count; index++)
+                            {
+                                var metric = ErrorMetrics[index];
+                                var y = 18 + index * 48;
+                                @if (metric.Value is { } barValue)
+                                {
+                                    <rect x="15" y="@y" width="@MetricBarWidth(barValue)" height="22" rx="3" fill="#087f82">
+                                        <title>@metric.Name: @barValue.ToString("G5", CultureInfo.InvariantCulture) @metric.Unit</title>
+                                    </rect>
+                                }
+                            }
+                        </svg>
+                        <div class="chart-caption">MAE and RMSE are displayed in their reported common unit. Bar lengths are scaled only within this run.</div>
+                    </div>
+                }
+                @if (_evidenceManifest is not null)
+                {
+                    <div class="button-row mt-16">
+                        <a class="btn btn-outline" href="@EvidenceDownloadUri" data-enhance-nav="false" download="moleculebridge-evidence-manifest.json">Download evidence manifest (JSON)</a>
+                    </div>
+                }
+            </div>
+        }
+    </section>
+
+    <aside class="stack">
+        <section class="panel">
+            <div class="panel-header"><div><h2>Prediction vs. observation</h2><p class="section-caption">Only absolute-error-eligible persisted reconciliation pairs are plotted.</p></div></div>
+            @if (_scatterPoints.Count == 0)
+            {
+                <div class="empty-state"><strong>Chart unavailable</strong>No eligible numeric pairs with comparable units are available in the selected reconciliation run.</div>
+            }
+            else
+            {
+                <div class="chart-wrap">
+                    <svg viewBox="0 0 460 275" role="img" aria-label="@($"Scatter plot of {_scatterPoints.Count} eligible prediction and observation pairs, in {_scatterUnit}.")">
+                        <line x1="52" y1="20" x2="52" y2="226" class="chart-axis" />
+                        <line x1="52" y1="226" x2="438" y2="226" class="chart-axis" />
+                        <line x1="52" y1="226" x2="438" y2="20" class="chart-grid" stroke-dasharray="4 4" />
+                        <line x1="52" y1="174.5" x2="438" y2="174.5" class="chart-grid" />
+                        <line x1="52" y1="123" x2="438" y2="123" class="chart-grid" />
+                        <line x1="52" y1="71.5" x2="438" y2="71.5" class="chart-grid" />
+                        @foreach (var point in _scatterPoints)
+                        {
+                            <circle class="chart-point" cx="@MapX(point.Predicted)" cy="@MapY(point.Observed)" r="5">
+                                <title>@point.Label: predicted @point.Predicted.ToString("G5", CultureInfo.InvariantCulture), observed @point.Observed.ToString("G5", CultureInfo.InvariantCulture)</title>
+                            </circle>
+                        }
+                        <text x="245" y="260" text-anchor="middle" class="chart-label">Predicted (@_scatterUnit)</text>
+                        <text x="14" y="126" text-anchor="middle" transform="rotate(-90 14 126)" class="chart-label">Observed (@_scatterUnit)</text>
+                        <text x="52" y="242" class="chart-label">@_axisMinimum.ToString("G4", CultureInfo.InvariantCulture)</text>
+                        <text x="410" y="242" class="chart-label">@_axisMaximum.ToString("G4", CultureInfo.InvariantCulture)</text>
+                    </svg>
+                    <div class="chart-caption">Dashed line is y = x. Points are observed persisted eligible pairs; no interpolation or smoothing.</div>
+                </div>
+                <div class="table-wrap mt-16">
+                    <table class="data-table">
+                        <thead><tr><th>Compound</th><th>Predicted</th><th>Observed</th><th>Unit / method</th></tr></thead>
+                        <tbody>
+                            @foreach (var point in _scatterPoints)
+                            {
+                                <tr><td>@point.Label</td><td class="mono">@point.Predicted.ToString("G6", CultureInfo.InvariantCulture)</td><td class="mono">@point.Observed.ToString("G6", CultureInfo.InvariantCulture)</td><td>@point.Unit</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+        <section class="panel">
+            <div class="panel-header"><div><h2>Compare evaluation runs</h2><p class="section-caption">Baseline comparisons are available only for comparable evidence and plan contexts.</p></div></div>
+            <div class="field">
+                <label for="baseline-run">Baseline run</label>
+                <select id="baseline-run" class="form-select" value="@_baselineRunId" @onchange="OnBaselineChanged">
+                    <option value="">Select baseline</option>
+                    @foreach (var run in _evaluationRuns.Where(run => run.Status == EvaluationRunStatus.Completed && run.Id != _selectedEvaluationRun?.Id))
+                    {
+                        <option value="@run.Id">@run.CreatedAt.ToLocalTime().ToString("g") · plan v@(run.EvaluationPlanVersion) · @run.Status</option>
+                    }
+                </select>
+            </div>
+            <p class="section-caption">Only separate completed runs are selectable. A frozen baseline budget and identical eligible population are required; unavailable comparisons remain N/A.</p>
+            <button class="btn btn-outline mt-16" @onclick="CompareBaselineAsync" disabled="@(_selectedEvaluationRun is null || _baselineRunId is null || _busy)">Compare current and baseline</button>
+            @if (_baselineComparison is not null)
+            {
+                <div class="mt-16">
+                    <span class="badge @(_baselineComparison.Comparable ? "good" : "warn")">@(_baselineComparison.Comparable ? "Comparable" : "Not comparable")</span>
+                    @if (_baselineComparison.UnavailableReason is not null)
+                    {
+                        <p class="muted-copy">@DisplayText.DescribeReason(_baselineComparison.UnavailableReason)</p>
+                        <details><summary>Technical reason</summary><span class="mono">@_baselineComparison.UnavailableReason</span></details>
+                    }
+                    <div class="metric-list">
+                        @foreach (var metric in _baselineComparison.Metrics)
+                        {
+                            <div class="metric-row"><span class="metric-name">@metric.Name</span><span class="metric-value">@(metric.Difference?.ToString("G5", CultureInfo.InvariantCulture) ?? "N/A")</span><span class="metric-meta">Candidate n=@metric.CandidateDenominator · baseline n=@metric.BaselineDenominator@(metric.UnavailableReason is null ? string.Empty : $" · {DisplayText.DescribeReason(metric.UnavailableReason)} ({metric.UnavailableReason})")</span></div>
+                        }
+                    </div>
+                </div>
+            }
+        </section>
+    </aside>
+</div>
+
+<section class="panel">
+    <div class="panel-header"><div><h2>Evaluation run history</h2><p class="section-caption">Persisted runs for the selected data classification</p></div><button class="btn btn-outline" @onclick="LoadEvaluationRunsAsync">Refresh history</button></div>
+    @if (_evaluationRuns.Count == 0)
+    {
+        <div class="empty-state"><strong>No persisted evaluation runs</strong>Previews do not enter history. Persist a run to capture exact inputs and metrics.</div>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Created</th><th>Plan version</th><th>Reconciliation run</th><th>Classification</th><th>Status</th><th>Engine / rule set</th><th>Input hash</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var run in _evaluationRuns)
+                    {
+                        <tr>
+                            <td>@run.CreatedAt.ToLocalTime().ToString("g")</td>
+                            <td>@run.EvaluationPlanVersion</td>
+                            <td class="mono">@run.ReconciliationRunId</td>
+                            <td><span class="badge @(run.DataClassification == DataClassification.Synthetic ? "synthetic" : "historical")">@run.DataClassification</span></td>
+                            <td>@run.Status</td>
+                            <td>@run.EngineVersion<div class="muted">@run.RuleSetVersion</div></td>
+                            <td class="mono" title="@run.InputHash">@run.InputHash[..Math.Min(12, run.InputHash.Length)]…</td>
+                            <td><button class="btn btn-outline" @onclick="() => LoadEvaluationAsync(run.Id)">Inspect</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private static readonly JsonSerializerOptions EvidenceJsonOptions = new(JsonSerializerDefaults.Web);
+
+    private DataClassification _classification = DataClassification.Synthetic;
+    private IReadOnlyList<ReconciliationRunSummary> _reconciliationRuns = [];
+    private IReadOnlyList<PlanOption> _plans = [];
+    private IReadOnlyList<EvaluationRunSummary> _evaluationRuns = [];
+    private IReadOnlyList<ScatterPoint> _scatterPoints = [];
+    private ReconciliationRunSummary? _selectedReconciliationRun;
+    private EvaluationReport? _report;
+    private EvaluationRunSummary? _selectedEvaluationRun;
+    private EvaluationEvidenceManifest? _evidenceManifest;
+    private EvaluationBaselineComparison? _baselineComparison;
+    private Guid? _reconciliationRunId;
+    private Guid? _planId;
+    private Guid? _baselineRunId;
+    private string? _message;
+    private bool _messageIsError;
+    private bool _busy;
+    private string _scatterUnit = "unit unavailable";
+    private double _axisMinimum;
+    private double _axisMaximum = 1;
+    private IReadOnlyList<EvaluationMetric> ErrorMetrics => _report?.Metrics
+        .Where(metric => metric.Name is "MAE" or "RMSE")
+        .ToArray() ?? [];
+
+    private string ClassificationLabel => _classification == DataClassification.Synthetic ? "Synthetic" : "Public historical";
+    private string ClassificationBadge => _classification == DataClassification.Synthetic ? "synthetic" : "historical";
+    private bool CanRun => !_busy && _reconciliationRunId.HasValue && _planId.HasValue
+        && _selectedReconciliationRun is { } selectedRun
+        && selectedRun.EvaluationPlanId == _planId
+        && selectedRun.DataClassification == _classification;
+    private string EvidenceDownloadUri => _evidenceManifest is null
+        ? string.Empty
+        : $"/api/evaluations/runs/{_evidenceManifest.EvaluationRunId:D}/evidence";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _classification = Selection.Classification;
+        await LoadComparisonAsync();
+        await LoadReconciliationRunsAsync();
+        await LoadEvaluationRunsAsync();
+    }
+
+    private static readonly string[] MetricOrder = ["MAE", "RMSE", "SignedMeanError", "Pearson", "Spearman"];
+    private const double PlotLeft = 52;
+    private const double PlotRight = 540;
+    private const double PlotTop = 16;
+    private const double PlotBottom = 316;
+    private SyntheticComparisonView? _comparison;
+    private double _comparisonMinimum;
+    private double _comparisonMaximum = 1;
+    private string FullPlanLabel => $"{_comparison?.PlanKey ?? "Not recorded"} v{_comparison?.PlanVersion?.ToString() ?? "N/A"} · {_comparison?.PlanStatus?.ToString() ?? "Not recorded"}";
+
+    private IReadOnlyList<SyntheticComparisonPair> LargestDiscrepancies => _comparison?.Pairs
+        .OrderByDescending(pair => Math.Max(Math.Abs(pair.BaselineError ?? 0), Math.Abs(pair.CandidateError ?? 0)))
+        .ThenBy(pair => pair.Label, StringComparer.Ordinal)
+        .Take(10)
+        .ToArray() ?? [];
+
+    private async Task LoadComparisonAsync()
+    {
+        if (_classification != DataClassification.Synthetic)
+        {
+            _comparison = null;
+            return;
+        }
+
+        _comparison = await ComparisonView.GetAsync(CancellationToken.None);
+        var values = _comparison.Pairs
+            .SelectMany(pair => new[] { (double?)pair.Measured, pair.BaselinePredicted, pair.CandidatePredicted })
+            .Where(value => value is not null)
+            .Select(value => value!.Value)
+            .ToArray();
+        if (values.Length > 0)
+        {
+            _comparisonMinimum = Math.Floor(values.Min() - 0.25);
+            _comparisonMaximum = Math.Ceiling(values.Max() + 0.25);
+            if (_comparisonMaximum <= _comparisonMinimum)
+            {
+                _comparisonMaximum = _comparisonMinimum + 1;
+            }
+        }
+    }
+
+    private double ScatterX(double value) => PlotLeft + (value - _comparisonMinimum) / (_comparisonMaximum - _comparisonMinimum) * (PlotRight - PlotLeft);
+    private double ScatterY(double value) => PlotBottom - (value - _comparisonMinimum) / (_comparisonMaximum - _comparisonMinimum) * (PlotBottom - PlotTop);
+
+    private IEnumerable<double> AxisTicks()
+    {
+        var span = _comparisonMaximum - _comparisonMinimum;
+        var step = span <= 4 ? 0.5 : span <= 10 ? 1 : 2;
+        for (var tick = _comparisonMinimum; tick <= _comparisonMaximum + 1e-9; tick += step)
+        {
+            yield return Math.Round(tick, 6);
+        }
+    }
+
+    private double SharedErrorMaximum() => new[] { _comparison?.Baseline, _comparison?.Candidate }
+        .Where(column => column is not null)
+        .SelectMany(column => new[] { column!.Metric("MAE")?.Value, column.Metric("RMSE")?.Value })
+        .Where(value => value is not null)
+        .Select(value => value!.Value)
+        .DefaultIfEmpty(0)
+        .Max();
+
+    private static string Format(double? value) => value is { } number ? number.ToString("0.000", CultureInfo.InvariantCulture) : "N/A";
+    private static string Short(string? hash) => string.IsNullOrEmpty(hash) ? "not recorded" : hash[..Math.Min(12, hash.Length)] + "…";
+
+    private static string MetricLabel(string name) => name switch
+    {
+        "MAE" => "MAE (mean absolute error)",
+        "RMSE" => "RMSE (root mean squared error)",
+        "SignedMeanError" => "Mean signed error (bias)",
+        "Pearson" => "Pearson correlation",
+        "Spearman" => "Spearman rank correlation",
+        _ => name,
+    };
+
+    private async Task OnClassificationChanged(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<DataClassification>(args.Value?.ToString(), out var parsed) && Enum.IsDefined(parsed))
+        {
+            _classification = parsed;
+            Selection.SetClassification(parsed);
+            await LoadComparisonAsync();
+            _reconciliationRunId = _planId = _baselineRunId = null;
+            _selectedReconciliationRun = null;
+            _report = null;
+            _selectedEvaluationRun = null;
+            _evidenceManifest = null;
+            _scatterPoints = [];
+            _baselineComparison = null;
+            _message = null;
+            await LoadReconciliationRunsAsync();
+            await LoadEvaluationRunsAsync();
+        }
+    }
+
+    private async Task LoadReconciliationRunsAsync()
+    {
+        var page = await ReconciliationService.GetRunsAsync(
+            new ReconciliationRunQuery(null, null, _classification, null, null, null, null, 0, 100),
+            CancellationToken.None);
+        _reconciliationRuns = page.Results;
+        if (_reconciliationRuns.FirstOrDefault() is { } first)
+        {
+            await SelectReconciliationRunAsync(first.Id);
+        }
+        else
+        {
+            _plans = [];
+            _selectedReconciliationRun = null;
+            _reconciliationRunId = _planId = null;
+        }
+    }
+
+    private async Task OnReconciliationChanged(ChangeEventArgs args)
+    {
+        if (Guid.TryParse(args.Value?.ToString(), out var id))
+        {
+            await SelectReconciliationRunAsync(id);
+        }
+        else
+        {
+            _selectedReconciliationRun = null;
+            _reconciliationRunId = _planId = null;
+            _plans = [];
+            _scatterPoints = [];
+            _report = null;
+            _selectedEvaluationRun = null;
+            _evidenceManifest = null;
+            _baselineComparison = null;
+        }
+    }
+
+    private async Task SelectReconciliationRunAsync(Guid runId)
+    {
+        _reconciliationRunId = runId;
+        _selectedReconciliationRun = await ReconciliationService.GetRunAsync(runId, CancellationToken.None);
+        if (_selectedReconciliationRun is null)
+        {
+            _plans = [];
+            _planId = null;
+            return;
+        }
+
+        _plans = await Workspace.GetPlansAsync(_selectedReconciliationRun.ResearchProgramId, CancellationToken.None);
+        _planId = _selectedReconciliationRun.EvaluationPlanId;
+        _report = null;
+        _selectedEvaluationRun = null;
+        _evidenceManifest = null;
+        _baselineComparison = null;
+        await LoadScatterPointsAsync(runId);
+    }
+
+    private void OnPlanChanged(ChangeEventArgs args)
+    {
+        _planId = Guid.TryParse(args.Value?.ToString(), out var id) ? id : null;
+        _report = null;
+        _selectedEvaluationRun = null;
+        _evidenceManifest = null;
+        _baselineComparison = null;
+    }
+
+    private void OnBaselineChanged(ChangeEventArgs args) =>
+        _baselineRunId = Guid.TryParse(args.Value?.ToString(), out var id) ? id : null;
+
+    private async Task PreviewAsync()
+    {
+        await ExecuteAsync(async () =>
+        {
+            _report = await EvaluationService.PreviewAsync(BuildRequest(), CancellationToken.None);
+            _selectedEvaluationRun = null;
+            _evidenceManifest = null;
+            _baselineComparison = null;
+            _message = "Evaluation preview completed. Only eligible records contribute to the displayed denominators.";
+            _messageIsError = false;
+        });
+    }
+
+    private async Task RunAsync()
+    {
+        await ExecuteAsync(async () =>
+        {
+            var run = await EvaluationService.RunAsync(BuildRequest(), CancellationToken.None);
+            _selectedEvaluationRun = run;
+            _report = await EvaluationService.GetMetricsAsync(run.Id, CancellationToken.None);
+            _evidenceManifest = await EvaluationService.GetEvidenceAsync(run.Id, CancellationToken.None);
+            await LoadEvaluationRunsAsync();
+            _message = $"Evaluation run {run.Id:D} persisted. Metrics retain exact included and excluded record references.";
+            _messageIsError = false;
+        });
+    }
+
+    private EvaluationRequest BuildRequest() => new(
+        _reconciliationRunId ?? throw new InvalidOperationException("Select a reconciliation run."),
+        _planId ?? throw new InvalidOperationException("Select the exact evaluation plan version."),
+        _classification,
+        ScientificEvaluationRules.CurrentVersion);
+
+    private async Task ExecuteAsync(Func<Task> action)
+    {
+        _busy = true;
+        _message = null;
+        try
+        {
+            await action();
+        }
+        catch (ArgumentException exception)
+        {
+            _message = exception.Message;
+            _messageIsError = true;
+        }
+        catch (InvalidOperationException exception)
+        {
+            _message = exception.Message;
+            _messageIsError = true;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task LoadEvaluationRunsAsync()
+    {
+        var page = await EvaluationService.GetRunsAsync(
+            new EvaluationRunQuery(null, null, null, _classification, 0, 100),
+            CancellationToken.None);
+        _evaluationRuns = page.Results;
+    }
+
+    private async Task LoadEvaluationAsync(Guid runId)
+    {
+        var run = await EvaluationService.GetRunAsync(runId, CancellationToken.None);
+        if (run is null)
+        {
+            _message = "The selected evaluation run was not found.";
+            _messageIsError = true;
+            return;
+        }
+
+        if (run.ReconciliationRunId is { } reconciliationId)
+        {
+            await SelectReconciliationRunAsync(reconciliationId);
+        }
+        else
+        {
+            _scatterPoints = [];
+            _reconciliationRunId = _planId = null;
+            _selectedReconciliationRun = null;
+            _plans = [];
+        }
+        _selectedEvaluationRun = run;
+        _report = await EvaluationService.GetMetricsAsync(runId, CancellationToken.None);
+        _evidenceManifest = await EvaluationService.GetEvidenceAsync(runId, CancellationToken.None);
+        _baselineComparison = null;
+        _message = _report is null ? "N/A — This legacy evaluation is an input-only fixture snapshot. It has no computed metric report or reconciliation invocation." : null;
+        _messageIsError = _report is null;
+    }
+
+    private async Task CompareBaselineAsync()
+    {
+        if (_selectedEvaluationRun is null || _baselineRunId is not { } baselineId)
+        {
+            return;
+        }
+
+        await ExecuteAsync(async () =>
+        {
+            _baselineComparison = await EvaluationService.CompareBaselineAsync(_selectedEvaluationRun.Id, baselineId, CancellationToken.None);
+            if (_baselineComparison is null)
+            {
+                _message = "The requested baseline comparison could not be loaded.";
+                _messageIsError = true;
+            }
+        });
+    }
+
+    private async Task LoadScatterPointsAsync(Guid reconciliationRunId)
+    {
+        var results = await ReconciliationService.GetResultsAsync(
+            new ReconciliationResultQuery(reconciliationRunId, null, null, null, 0, 200),
+            CancellationToken.None);
+        if (results is null)
+        {
+            _scatterPoints = [];
+            return;
+        }
+
+        var points = new List<ScatterPoint>();
+        foreach (var result in results.Results.Where(item => item.AbsoluteErrorEligibility == EligibilityStatus.Eligible))
+        {
+            if (string.IsNullOrWhiteSpace(result.DerivedComparisonJson))
+            {
+                continue;
+            }
+
+            if (JsonSerializer.Deserialize<ReconciliationDerivedComparison>(result.DerivedComparisonJson, EvidenceJsonOptions) is not { } comparison)
+            {
+                continue;
+            }
+
+            var predicted = comparison.PredictedValue ?? comparison.PredictedNegativeLogMolar;
+            var observed = comparison.ExperimentalValue ?? comparison.ExperimentalNegativeLogMolar;
+            if (predicted is null || observed is null || !double.IsFinite(predicted.Value) || !double.IsFinite(observed.Value))
+            {
+                continue;
+            }
+
+            points.Add(new ScatterPoint(
+                result.CompoundId is { } compoundId ? compoundId.ToString("N")[..8] : result.Id.ToString("N")[..8],
+                predicted.Value,
+                observed.Value,
+                comparison.ValueUnit ?? (comparison.MethodVersion is null ? "Unit not reported" : "negative-log10(molar)")));
+        }
+
+        _scatterPoints = points;
+        _scatterUnit = points.FirstOrDefault()?.Unit ?? "unit unavailable";
+        if (points.Count > 0)
+        {
+            var min = points.Min(point => Math.Min(point.Predicted, point.Observed));
+            var max = points.Max(point => Math.Max(point.Predicted, point.Observed));
+            var padding = max > min ? (max - min) * .08 : Math.Max(Math.Abs(max) * .08, .5);
+            _axisMinimum = min - padding;
+            _axisMaximum = max + padding;
+        }
+    }
+
+    private double MapX(double value) => 52 + ((value - _axisMinimum) / (_axisMaximum - _axisMinimum) * 386);
+    private double MapY(double value) => 226 - ((value - _axisMinimum) / (_axisMaximum - _axisMinimum) * 206);
+    private double MetricBarWidth(double value)
+    {
+        var maximum = ErrorMetrics.Where(metric => metric.Value is not null)
+            .Select(metric => Math.Abs(metric.Value!.Value))
+            .DefaultIfEmpty(0)
+            .Max();
+        return maximum == 0 ? 0 : 280 * Math.Abs(value) / maximum;
+    }
+
+    private sealed record ScatterPoint(string Label, double Predicted, double Observed, string Unit);
+}

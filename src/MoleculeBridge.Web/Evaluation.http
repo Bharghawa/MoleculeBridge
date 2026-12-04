@@ -1,0 +1,42 @@
+@baseUrl = http://localhost:5225
+@reconciliationRunId = REPLACE_WITH_PERSISTED_RECONCILIATION_RUN_ID
+@evaluationPlanId = REPLACE_WITH_THE_EXACT_FROZEN_PLAN_ID
+@evaluationRunId = REPLACE_WITH_EVALUATION_RUN_ID
+@baselineRunId = REPLACE_WITH_COMPARABLE_EVALUATION_RUN_ID
+
+### Read-only evaluation preview
+POST {{baseUrl}}/api/evaluations/preview
+Content-Type: application/json
+
+{
+  "reconciliationRunId": "{{reconciliationRunId}}",
+  "evaluationPlanId": "{{evaluationPlanId}}",
+  "dataClassification": "Synthetic",
+  "ruleSetVersion": "evaluation-rules/1"
+}
+
+### Persist an immutable evaluation run (201 Created)
+POST {{baseUrl}}/api/evaluations/run
+Content-Type: application/json
+
+{
+  "reconciliationRunId": "{{reconciliationRunId}}",
+  "evaluationPlanId": "{{evaluationPlanId}}",
+  "dataClassification": "Synthetic",
+  "ruleSetVersion": "evaluation-rules/1"
+}
+
+### List runs (optional filters: researchProgramId, discoveryCycleId, evaluationPlanId, dataClassification)
+GET {{baseUrl}}/api/evaluations/runs?dataClassification=Synthetic&offset=0&take=50
+
+### Read a persisted run and its metrics
+GET {{baseUrl}}/api/evaluations/runs/{{evaluationRunId}}
+
+###
+GET {{baseUrl}}/api/evaluations/runs/{{evaluationRunId}}/metrics
+
+### Download exact input/provenance references as JSON
+GET {{baseUrl}}/api/evaluations/runs/{{evaluationRunId}}/evidence
+
+### Baseline comparison; requires identical plan/scope/populations and a frozen-plan baselineBudgetKey
+GET {{baseUrl}}/api/evaluations/runs/{{evaluationRunId}}/baseline?baselineRunId={{baselineRunId}}

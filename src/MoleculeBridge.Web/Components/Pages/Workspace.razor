@@ -1,0 +1,592 @@
+@page "/workspace"
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.Extensions.Options
+@using MoleculeBridge.Core.Domain
+@using MoleculeBridge.Core.Ingestion
+@using MoleculeBridge.Infrastructure.Ingestion
+@using MoleculeBridge.Web.Services
+@inject IWorkspaceQueryService WorkspaceQueries
+@inject IImportPreviewService ImportPreviewService
+@inject IScientificImportService ImportService
+@inject IImportQueryService ImportQuery
+@inject IEnumerable<IScientificDataAdapter> Adapters
+@inject IOptions<ScientificImportOptions> ImportOptions
+@inject ILogger<Workspace> Logger
+@inject WorkspaceSelectionState Selection
+
+<PageTitle>Data workspace | MoleculeBridge</PageTitle>
+
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">Data operations</div>
+        <h1>Data workspace</h1>
+        <p class="page-subtitle">Import, inspect, and trace source-backed records. Original row evidence stays available after parsing and mapping.</p>
+    </div>
+    <span class="badge neutral">Max file size: @MaximumFileSizeLabel</span>
+</div>
+
+<div class="tabs" role="tablist" aria-label="Data workspace sections">
+    <button class="tab-button" role="tab" aria-selected="@(_activeTab == "records")" @onclick="ShowRecords">Evidence browser</button>
+    <button class="tab-button" role="tab" aria-selected="@(_activeTab == "imports")" @onclick="ShowImports">Imports &amp; sources</button>
+    <button class="tab-button" role="tab" aria-selected="@(_activeTab == "import")" @onclick="ShowImport">Import wizard</button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_message))
+{
+    <div class="alert @(_messageIsError ? "error" : "success")" role="status">@_message</div>
+}
+
+@if (_activeTab == "records")
+{
+    <section class="panel">
+        <div class="panel-header">
+            <div><h2>Persisted evidence</h2><p class="section-caption">Computational nominations, model predictions, and experimental results are shown as separate record types.</p></div>
+        </div>
+        <div class="toolbar">
+            <div class="field">
+                <label for="evidence-mode">Data mode</label>
+                <select id="evidence-mode" class="form-select" value="@_classification" @onchange="OnClassificationChanged">
+                    <option value="@DataClassification.Synthetic">Synthetic</option>
+                    <option value="@DataClassification.PublicHistorical">Public historical</option>
+                </select>
+            </div>
+            <div class="field grow">
+                <label for="evidence-search">Search records</label>
+                <input id="evidence-search" class="form-control" value="@_search" @oninput="OnSearchChanged" placeholder="Compound, endpoint, or source identifier" />
+            </div>
+            <div class="field">
+                <label for="evidence-type">Record type</label>
+                <select id="evidence-type" class="form-select" value="@_recordType" @onchange="OnRecordTypeChanged">
+                    <option value="">All records</option>
+                    <option value="predictions">Predictions</option>
+                    <option value="experiments">Experiments</option>
+                    <option value="nominations">Nominations</option>
+                </select>
+            </div>
+            <button class="btn btn-outline" @onclick="LoadEvidenceAsync">Refresh evidence</button>
+        </div>
+        @if (_evidence is null)
+        {
+            <div class="spinner-inline">Loading source-backed records...</div>
+        }
+        else if (_evidence.Count == 0)
+        {
+            <div class="empty-state"><strong>No matching persisted records</strong>Choose another data mode or clear the search terms.</div>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="data-table compact evidence-table">
+                    <thead><tr><th>Record type</th><th>Compound</th><th>Context</th><th>Original value</th><th>Status</th><th>Model / submitter</th><th>Source evidence</th><th>Classification</th></tr></thead>
+                    <tbody>
+                        @foreach (var row in _evidence)
+                        {
+                            <tr>
+                                <td><span class="badge @(row.RecordType.Contains("nomination", StringComparison.OrdinalIgnoreCase) ? "historical" : "neutral")">@row.RecordType</span></td>
+                                <td class="compound-id-cell"><strong title="@row.Compound">@DisplayText.StripSyntheticPrefix(row.Compound)</strong></td>
+                                <td class="evidence-context-cell" title="@row.Context">@DisplayText.StripSyntheticPrefix(row.Context)</td>
+                                <td class="mono evidence-value-cell">@row.Value @(row.Unit ?? string.Empty)</td>
+                                <td>@row.Status</td>
+                                <td>@(row.Model ?? "Not reported")</td>
+                                <td class="muted evidence-provenance-cell">
+                                    <span class="evidence-file-name" title="@row.Provenance">@row.Provenance</span>
+                                    @if (row.ImportBatchId is { } batchId)
+                                    {
+                                        <button class="btn btn-outline" title="Inspect original source rows and checksum" @onclick="() => OpenEvidenceAsync(batchId)">Inspect evidence</button>
+                                    }
+                                </td>
+                                <td><span class="badge @(row.DataClassification == DataClassification.Synthetic ? "synthetic" : "historical")">@row.DataClassification</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="button-row mt-16">
+                <button class="btn btn-outline" @onclick="PreviousEvidenceAsync" disabled="@(_evidenceOffset == 0)">Previous records</button>
+                <span class="section-caption">Records @(_evidenceOffset + 1)-@(_evidenceOffset + _evidence.Count) of @_evidencePage?.TotalResults. Repeated identifiers remain separate observations and revisions.</span>
+                <button class="btn btn-outline" @onclick="NextEvidenceAsync" disabled="@(_evidencePage?.HasMore != true)">Next records</button>
+            </div>
+        }
+    </section>
+}
+else if (_activeTab == "imports")
+{
+    <div class="content-grid">
+        <section class="panel">
+            <div class="panel-header">
+                <div><h2>Import history</h2><p class="section-caption">Each batch retains its checksum, mapping version, classification, and row counts.</p></div>
+                <button class="btn btn-outline" @onclick="LoadImportsAsync">Refresh</button>
+            </div>
+            <div class="toolbar">
+                <div class="field">
+                    <label for="import-history-mode">Data mode</label>
+                    <select id="import-history-mode" class="form-select" value="@_classification" @onchange="OnImportClassificationChanged">
+                        <option value="@DataClassification.Synthetic">Synthetic</option>
+                        <option value="@DataClassification.PublicHistorical">Public historical</option>
+                    </select>
+                </div>
+            </div>
+            @if (_imports is null)
+            {
+                <span class="spinner-inline">Loading import history...</span>
+            }
+            else if (_imports.Count == 0)
+            {
+                <div class="empty-state"><strong>No import batches yet</strong>Preview and commit a supported source file to start an evidence trail.</div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead><tr><th>File / dataset</th><th>Classification</th><th>Kind</th><th>Rows</th><th>Mapping</th><th>Checksum</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var batch in _imports)
+                            {
+                                <tr>
+                                    <td><strong>@batch.FileName</strong><div class="muted">@batch.DatasetKey</div></td>
+                                    <td><span class="badge @(batch.DataClassification == DataClassification.Synthetic ? "synthetic" : "historical")">@batch.DataClassification</span></td>
+                                    <td>@batch.Kind</td>
+                                    <td>@batch.SourceRowCount total<div class="muted">@batch.AcceptedRowCount accepted · @batch.RejectedRowCount rejected</div><div class="muted">@batch.StagedRawRecordCount raw rows retained</div></td>
+                                    <td class="mono">@batch.MappingVersion</td>
+                                    <td class="mono"><details><summary>@batch.Sha256[..Math.Min(12, batch.Sha256.Length)]…</summary>@batch.Sha256</details></td>
+                                    <td><button class="btn btn-outline" @onclick="() => InspectRawAsync(batch.Id)">Inspect rows</button></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <p class="section-caption mt-16">Latest 100 imports across modes; displayed in @_classification mode.</p>
+            }
+        </section>
+        <div class="stack">
+            <section class="panel">
+                <div class="panel-header"><div><h2>Registered source datasets</h2><p class="section-caption">Persisted provenance metadata · @_classification</p></div></div>
+                @if (_datasets is null)
+                {
+                    <span class="spinner-inline">Loading sources...</span>
+                }
+                else if (_datasets.Count == 0)
+                {
+                    <div class="empty-state"><strong>No source datasets registered</strong>Metadata is added when a supported import is committed.</div>
+                }
+                else
+                {
+                    <div class="stack">
+                        @foreach (var dataset in _datasets)
+                        {
+                            <article class="source-card compact">
+                                <div class="source-card-header">
+                                    <h3 title="@dataset.Name">@DisplayText.StripSyntheticPrefix(dataset.Name)</h3>
+                                    <span class="badge @(dataset.DataClassification == DataClassification.Synthetic ? "synthetic" : "historical")">@dataset.DataClassification</span>
+                                </div>
+                                <p>@dataset.Key</p>
+                                <div class="source-card-meta">
+                                    <span>Published ID: @(dataset.PublishedIdentifier ?? "Not recorded")</span>
+                                    <span>Version: @(dataset.SourceVersion ?? "Not recorded") · License: @(dataset.License ?? "Not recorded")</span>
+                                    <span>Imports: @dataset.ImportCount</span>
+                                </div>
+                            </article>
+                        }
+                    </div>
+                }
+            </section>
+            @if (_selectedImport is not null)
+            {
+                <section class="panel">
+                    <div class="panel-header"><div><h2>Raw source rows</h2><p class="section-caption">Import batch @_selectedImport?.ToString()</p></div></div>
+                    @if (_rawRecords is null || _rawRecords.Count == 0)
+                    {
+                        <div class="empty-state">No raw rows were returned for this batch.</div>
+                    }
+                    else
+                    {
+                        <div class="preview-list">
+                            @foreach (var record in _rawRecords)
+                            {
+                                <div class="preview-row">
+                                    <span class="preview-location">Row @record.RowNumber</span>
+                                    <span class="preview-values">@record.RawContentJson<br />SHA-256: @record.RawContentSha256<br />Sheet: @(record.SheetName ?? "N/A") · Columns: @(record.ColumnRange ?? "N/A")</span>
+                                    <span class="badge neutral">@record.ParseStatus</span>
+                                </div>
+                            }
+                        </div>
+                        <p class="section-caption">First 50 raw rows; original source row numbers and checksums are preserved.</p>
+                    }
+                </section>
+                <section class="panel">
+                    <div class="panel-header"><div><h2>Import findings</h2><p class="section-caption">Persisted diagnostics for the selected batch</p></div></div>
+                    @if (_importFindings is null || _importFindings.Count == 0)
+                    {
+                        <div class="empty-state">No persisted findings for this import.</div>
+                    }
+                    else
+                    {
+                        <div class="preview-list">
+                            @foreach (var finding in _importFindings)
+                            {
+                                <div class="preview-row"><span class="preview-location">Row @finding.SourceRowNumber</span><span class="preview-values"><strong>@finding.RuleCode</strong> · @finding.Message<br />Expected: @(finding.ExpectedValue ?? "N/A") · Actual: @(finding.ActualValue ?? "N/A")</span><span class="badge warn">@finding.Severity</span></div>
+                            }
+                        </div>
+                    }
+                </section>
+            }
+        </div>
+    </div>
+}
+else
+{
+    <div class="content-grid">
+        <section class="panel">
+            <div class="panel-header">
+                <div><h2>Stage a source file</h2><p class="section-caption">Preview reports the source mapping and duplicate identity before commit.</p></div>
+            </div>
+            <div class="field">
+                <label for="adapter-select">Source adapter</label>
+                <select id="adapter-select" class="form-select" value="@_adapterId" @onchange="OnAdapterChanged">
+                    @foreach (var adapter in _adapters)
+                    {
+                        <option value="@adapter.Descriptor.Id">@adapter.Descriptor.Name (@adapter.Descriptor.Classification)</option>
+                    }
+                </select>
+                @if (SelectedAdapter is not null)
+                {
+                    <span class="field-help">@SelectedAdapter.Descriptor.Description Supported: @string.Join(", ", SelectedAdapter.Descriptor.SupportedExtensions).</span>
+                }
+            </div>
+            <div class="drop-zone mt-16">
+                <h3>Choose a local file</h3>
+                <p>Files are parsed locally and are not sent to an external service.</p>
+                <InputFile @key="_filePickerVersion" OnChange="HandleFileSelected" accept="@SelectedExtensions" class="file-picker" />
+                @if (_file is not null)
+                {
+                    <p class="mt-16 mb-0"><strong>@_file.Name</strong> · @FormatBytes(_file.Size)</p>
+                }
+            </div>
+            <div class="button-row mt-16">
+                <button class="btn btn-primary" @onclick="PreviewAsync" disabled="@(_file is null || _busy)">Preview</button>
+                <button class="btn btn-outline" @onclick="CommitAsync" disabled="@(!CanCommit)">Commit source import</button>
+                @if (_busy) { <span class="spinner-inline">Working...</span> }
+            </div>
+            @if (_preview is not null)
+            {
+                <div class="mt-16">
+                    <div class="alert @(_preview.DuplicateImportDetected ? "warning" : string.Empty)">
+                        <strong>@_preview.SourceDataset.Name</strong> · @_preview.DataClassification · @_preview.ImportKind
+                        <p>Mapping @_preview.MappingVersion · @_preview.SourceRowCount rows · @_preview.EligibleRecordCount eligible · @_preview.RejectedRecordCount rejected · @_preview.UnresolvedMappingCount staged only</p>
+                        <p>SHA-256: <span class="mono">@_preview.Sha256</span></p>
+                        <p>Source version: @(_preview.SourceDataset.SourceVersion ?? "Not reported") · License: @(_preview.SourceDataset.License ?? "Not reported")</p>
+                        <p>Attribution: @(_preview.SourceDataset.Attribution ?? "Not reported")</p>
+                        @if (_preview.DuplicateImportDetected) { <p>This dataset/file checksum/mapping/kind identity already exists. Commit is blocked.</p> }
+                    </div>
+                    <h3 class="mt-16">Row preview</h3>
+                    @if (_preview.PreviewRecords.Count == 0)
+                    {
+                        <p class="muted-copy">No source rows were returned by the parser.</p>
+                    }
+                    else
+                    {
+                        <div class="preview-list">
+                            @foreach (var row in _preview.PreviewRecords)
+                            {
+                                <div class="preview-row">
+                                    <span class="preview-location">@row.SourceLocation</span>
+                                    <span class="preview-values">@string.Join(" | ", row.Values.Select(value => value ?? string.Empty))</span>
+                                    <span class="badge @(row.IsEligible ? "good" : row.IsStagedOnly ? "warn" : "block")">@(row.IsEligible ? "Mapped" : row.IsStagedOnly ? "Raw only" : "Rejected")</span>
+                                </div>
+                            }
+                        </div>
+                    }
+                    @if (_preview.Diagnostics.Count > 0)
+                    {
+                        <h3 class="mt-16">Mapping diagnostics</h3>
+                        <ul class="check-list">
+                            @foreach (var diagnostic in _preview.Diagnostics)
+                            {
+                                <li><span class="badge @(diagnostic.Severity is FindingSeverity.Error or FindingSeverity.Blocking ? "block" : "warn")">@diagnostic.RuleCode</span><span>@diagnostic.Message</span></li>
+                            }
+                        </ul>
+                    }
+                </div>
+            }
+        </section>
+        <aside class="stack">
+            <section class="panel">
+                <div class="panel-header"><div><h2>Import identity</h2><p class="section-caption">Repeat detection never drops within-file records.</p></div></div>
+                <dl class="definition-list">
+                    <dt>Identity key</dt><dd>Dataset + exact file SHA-256 + mapping version + import kind</dd>
+                    <dt>Row evidence</dt><dd>Raw source rows retain positional content and row references</dd>
+                    <dt>Replicates</dt><dd>Repeated compound identifiers remain separate records</dd>
+                    <dt>Historical data</dt><dd>Raw-only CACHE adapter does not invent predictions or assay results</dd>
+                </dl>
+                <h3 class="mt-16">Synthetic end-to-end example</h3>
+                <p class="muted-copy">Import <code>samples\imports\synthetic-property-observations.json</code> with the synthetic experimental adapter. In Validation choose SYN-PROPERTY-GOLDEN and its frozen plan. In Reconciliation choose that program, the original <strong>[SYNTHETIC] TrainingMean held-out examples</strong> prediction batch and the uploaded observations. Then persist evaluation and export evidence.</p>
+                <p class="muted-copy">The companion prediction CSV tests upload and duplicate handling. Reimporting its 2025 predictions records a current import time, so V11 must exclude that new batch rather than backdate it. The eligible example uses preserved pre-outcome predictions. Fixture identity is predeclared Reviewed; this UI does not grant scientific review to imported identities.</p>
+            </section>
+            <section class="panel">
+                <div class="panel-header"><div><h2>Supported adapters</h2><p class="section-caption">Descriptors are provided by the installed application.</p></div></div>
+                <ul class="check-list">
+                    @foreach (var adapter in _adapters)
+                    {
+                        <li><span class="badge @(adapter.Descriptor.Classification == DataClassification.Synthetic ? "synthetic" : "historical")">@adapter.Descriptor.Classification</span><span><strong>@adapter.Descriptor.Name</strong><br />@adapter.Descriptor.MappingVersion · @adapter.Descriptor.Kind</span></li>
+                    }
+                </ul>
+            </section>
+        </aside>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<IScientificDataAdapter> _adapters = [];
+    private IReadOnlyList<EvidenceGridRow>? _evidence;
+    private EvidencePage? _evidencePage;
+    private int _evidenceOffset;
+    private string? _recordType;
+    private IReadOnlyList<ImportBatchListItem>? _imports;
+    private IReadOnlyList<DatasetOption>? _datasets;
+    private IReadOnlyList<RawRecordOption>? _rawRecords;
+    private IReadOnlyList<ImportFindingItem>? _importFindings;
+    private ImportPreviewResult? _preview;
+    private IBrowserFile? _file;
+    private int _filePickerVersion;
+    private Guid? _selectedImport;
+    private DataClassification _classification = DataClassification.Synthetic;
+    private string? _search;
+    private string _adapterId = "synthetic-experiments";
+    private string _activeTab = "records";
+    private string? _message;
+    private bool _messageIsError;
+    private bool _busy;
+
+    private long MaximumFileSize => ImportOptions.Value.MaximumFileSizeBytes;
+    private string MaximumFileSizeLabel => FormatBytes(MaximumFileSize);
+    private IScientificDataAdapter? SelectedAdapter => _adapters.SingleOrDefault(adapter => adapter.Descriptor.Id == _adapterId);
+    private string SelectedExtensions => SelectedAdapter is null ? string.Empty : string.Join(",", SelectedAdapter.Descriptor.SupportedExtensions);
+    private bool CanCommit => _file is not null
+        && _preview is { DuplicateImportDetected: false }
+        && _preview.AdapterId == _adapterId
+        && _preview.FileName == _file.Name
+        && !_busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _adapters = Adapters.OrderBy(adapter => adapter.Descriptor.Classification).ThenBy(adapter => adapter.Descriptor.Name).ToArray();
+        _classification = Selection.Classification;
+        await LoadEvidenceAsync();
+        await LoadImportsAsync();
+    }
+
+    private async Task ShowRecords() { _activeTab = "records"; await LoadEvidenceAsync(); }
+    private async Task ShowImports() { _activeTab = "imports"; await LoadImportsAsync(); }
+    private void ShowImport() => _activeTab = "import";
+
+    private async Task OnClassificationChanged(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<DataClassification>(args.Value?.ToString(), out var parsed) && Enum.IsDefined(parsed))
+        {
+            Selection.SetClassification(parsed);
+            _classification = parsed;
+            _evidenceOffset = 0;
+            _selectedImport = null;
+            _rawRecords = null;
+            _importFindings = null;
+            await LoadEvidenceAsync();
+        }
+    }
+
+    private async Task OnSearchChanged(ChangeEventArgs args)
+    {
+        _search = args.Value?.ToString();
+        _evidenceOffset = 0;
+        await LoadEvidenceAsync();
+    }
+
+    private async Task OnRecordTypeChanged(ChangeEventArgs args)
+    {
+        _recordType = string.IsNullOrWhiteSpace(args.Value?.ToString()) ? null : args.Value.ToString();
+        _evidenceOffset = 0;
+        await LoadEvidenceAsync();
+    }
+
+    private async Task PreviousEvidenceAsync() { _evidenceOffset = Math.Max(0, _evidenceOffset - 10); await LoadEvidenceAsync(); }
+    private async Task NextEvidenceAsync() { _evidenceOffset += 10; await LoadEvidenceAsync(); }
+    private async Task LoadEvidenceAsync()
+    {
+        _evidence = null;
+        _evidencePage = await WorkspaceQueries.GetEvidencePageAsync(_classification, _search, _recordType, _evidenceOffset, 10, CancellationToken.None);
+        _evidence = _evidencePage.Results;
+    }
+
+    private async Task LoadImportsAsync()
+    {
+        var imports = await ImportQuery.ListAsync(100);
+        _imports = imports.Where(batch => batch.DataClassification == _classification).ToArray();
+        _datasets = await WorkspaceQueries.GetDatasetsAsync(_classification, CancellationToken.None);
+    }
+
+    private async Task OnImportClassificationChanged(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<DataClassification>(args.Value?.ToString(), out var parsed) && Enum.IsDefined(parsed))
+        {
+            Selection.SetClassification(parsed);
+            _classification = parsed;
+            _selectedImport = null;
+            _rawRecords = null;
+            _importFindings = null;
+            await LoadImportsAsync();
+        }
+    }
+
+    private void OnAdapterChanged(ChangeEventArgs args)
+    {
+        _adapterId = args.Value?.ToString() ?? string.Empty;
+        _preview = null;
+        _message = null;
+    }
+
+    private async Task HandleFileSelected(InputFileChangeEventArgs args)
+    {
+        _file = args.File;
+        _preview = null;
+        _message = null;
+        if (_file.Size > MaximumFileSize)
+        {
+            _file = null;
+            _filePickerVersion++;
+            SetMessage($"The selected file exceeds the configured {FormatBytes(MaximumFileSize)} limit.", true);
+        }
+
+        await Task.CompletedTask;
+    }
+
+    private async Task PreviewAsync()
+    {
+        if (_file is null || SelectedAdapter is null)
+        {
+            SetMessage("Choose a supported file and source adapter before previewing.", true);
+            return;
+        }
+
+        _busy = true;
+        _message = null;
+        try
+        {
+            await using var stream = _file.OpenReadStream(MaximumFileSize);
+            _preview = await ImportPreviewService.PreviewAsync(_adapterId, _file.Name, stream, CancellationToken.None);
+            SetMessage(_preview.DuplicateImportDetected
+                ? "Preview complete. This import identity already exists; commit is disabled."
+                : "Preview complete. Review provenance, mapping, and row diagnostics before committing.", _preview.DuplicateImportDetected);
+        }
+        catch (ImportFileTooLargeException exception)
+        {
+            SetMessage(exception.Message, true);
+        }
+        catch (NotSupportedException exception)
+        {
+            SetMessage(exception.Message, true);
+        }
+        catch (ArgumentException exception)
+        {
+            SetMessage(exception.Message, true);
+        }
+        catch (InvalidOperationException exception)
+        {
+            SetMessage(exception.Message, true);
+        }
+        catch (IOException exception)
+        {
+            Logger.LogWarning(exception, "The selected import file could not be read.");
+            SetMessage("The selected file could not be read. Choose it again and retry.", true);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CommitAsync()
+    {
+        if (_file is null || _preview is null || _preview.DuplicateImportDetected)
+        {
+            SetMessage("A current, non-duplicate preview is required before committing an import.", true);
+            return;
+        }
+
+        _busy = true;
+        _message = null;
+        try
+        {
+            await using var stream = _file.OpenReadStream(MaximumFileSize);
+            var result = await ImportService.CommitAsync(_adapterId, _file.Name, stream, _preview.Sha256, CancellationToken.None);
+            _preview = null;
+            _file = null;
+            _filePickerVersion++;
+            Selection.SetClassification(result.DataClassification);
+            _classification = result.DataClassification;
+            _evidenceOffset = 0;
+            await LoadImportsAsync();
+            await LoadEvidenceAsync();
+            SetMessage($"Import committed. Batch {result.ImportBatchId:D}; {result.MappedRecordCount} mapped, {result.StagedRawRecordCount} raw rows retained.", false);
+        }
+        catch (DuplicateImportException exception)
+        {
+            SetMessage(exception.Message, true);
+        }
+        catch (ImportFileChangedException exception)
+        {
+            SetMessage(exception.Message, true);
+        }
+        catch (ImportFileTooLargeException exception)
+        {
+            SetMessage(exception.Message, true);
+        }
+        catch (ImportClassificationException exception)
+        {
+            SetMessage(exception.Message, true);
+        }
+        catch (NotSupportedException exception)
+        {
+            SetMessage(exception.Message, true);
+        }
+        catch (ArgumentException exception)
+        {
+            SetMessage(exception.Message, true);
+        }
+        catch (InvalidOperationException exception)
+        {
+            SetMessage(exception.Message, true);
+        }
+        catch (IOException exception)
+        {
+            Logger.LogWarning(exception, "The selected import file could not be committed.");
+            SetMessage("The selected file could not be read while committing. Preview the file again and retry.", true);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task InspectRawAsync(Guid importBatchId)
+    {
+        _selectedImport = importBatchId;
+        _rawRecords = await WorkspaceQueries.GetRawRecordsAsync(importBatchId, 50, CancellationToken.None);
+        _importFindings = await ImportQuery.GetFindingsAsync(importBatchId);
+    }
+
+    private async Task OpenEvidenceAsync(Guid importBatchId)
+    {
+        _activeTab = "imports";
+        await LoadImportsAsync();
+        await InspectRawAsync(importBatchId);
+    }
+    private void SetMessage(string message, bool isError)
+    {
+        _message = message;
+        _messageIsError = isError;
+    }
+
+    private static string FormatBytes(long bytes) =>
+        bytes >= 1024 * 1024 ? $"{bytes / (1024d * 1024d):0.#} MB"
+        : bytes >= 1024 ? $"{bytes / 1024d:0.#} KB"
+        : $"{bytes} bytes";
+}

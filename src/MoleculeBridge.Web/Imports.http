@@ -1,0 +1,50 @@
+@baseUrl = http://localhost:5225
+@importBatchId = replace-with-import-batch-guid
+
+### Preview synthetic predictions; copy the returned SHA-256 for the commit request
+POST {{baseUrl}}/api/imports/preview
+Content-Type: multipart/form-data; boundary=previewBoundary
+
+--previewBoundary
+Content-Disposition: form-data; name="adapterId"
+
+synthetic-predictions
+--previewBoundary
+Content-Disposition: form-data; name="file"; filename="synthetic-predictions.csv"
+Content-Type: text/csv
+
+program_key,cycle_key,compound_id,target_id,provider,model_name,model_version,endpoint,predicted_value,unit,score_type,score_direction,relation,predicted_at_utc,prediction_id,source_reference,supersedes_prediction_id,revision_reason
+SYN-IMPORT,cycle-1,SYN-CMP-001,SYN-TGT-A,DemoLab,SimAffinity,0.1,pKd,7.2,log10(M),PActivity,HigherIsBetter,=,,pred-001,synthetic-example,,
+--previewBoundary--
+
+### Commit synthetic predictions; replace expectedSha256 with the preview response value
+POST {{baseUrl}}/api/imports/commit
+Content-Type: multipart/form-data; boundary=commitBoundary
+
+--commitBoundary
+Content-Disposition: form-data; name="adapterId"
+
+synthetic-predictions
+--commitBoundary
+Content-Disposition: form-data; name="expectedSha256"
+
+replace-with-preview-sha256
+--commitBoundary
+Content-Disposition: form-data; name="file"; filename="synthetic-predictions.csv"
+Content-Type: text/csv
+
+program_key,cycle_key,compound_id,target_id,provider,model_name,model_version,endpoint,predicted_value,unit,score_type,score_direction,relation,predicted_at_utc,prediction_id,source_reference,supersedes_prediction_id,revision_reason
+SYN-IMPORT,cycle-1,SYN-CMP-001,SYN-TGT-A,DemoLab,SimAffinity,0.1,pKd,7.2,log10(M),PActivity,HigherIsBetter,=,,pred-001,synthetic-example,,
+--commitBoundary--
+
+### List recent imports
+GET {{baseUrl}}/api/imports?take=50
+
+### Get one import
+GET {{baseUrl}}/api/imports/{{importBatchId}}
+
+### Get import findings
+GET {{baseUrl}}/api/imports/{{importBatchId}}/findings
+
+### Missing import returns 404 Problem Details
+GET {{baseUrl}}/api/imports/00000000-0000-0000-0000-000000000000

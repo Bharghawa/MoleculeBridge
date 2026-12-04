@@ -1,0 +1,321 @@
+@page "/"
+@using MoleculeBridge.Core.Domain
+@using MoleculeBridge.Web.Services
+@using MoleculeBridge.Core.Scientific
+@using System.Text.Json
+@using System.Globalization
+@inject IWorkspaceQueryService Workspace
+@inject IEvaluationService EvaluationService
+@inject IWebHostEnvironment Environment
+@inject ISyntheticComparisonViewService ComparisonView
+@inject WorkspaceSelectionState Selection
+
+<PageTitle>Dashboard | MoleculeBridge</PageTitle>
+
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">Research operations</div>
+        <h1>Research overview</h1>
+        <p class="page-subtitle">Model outcomes, evidence readiness, and workflow status.</p>
+    </div>
+    <div class="toolbar mb-0" style="margin-bottom:0">
+        <div class="field">
+            <label for="dashboard-classification">Data mode</label>
+            <select id="dashboard-classification" class="form-select" value="@_classification" @onchange="OnClassificationChanged">
+                <option value="@DataClassification.Synthetic">Synthetic</option>
+                <option value="@DataClassification.PublicHistorical">Public historical</option>
+            </select>
+        </div>
+        <span class="badge @ClassificationBadge">@ClassificationLabel</span>
+    </div>
+</div>
+
+@if (_snapshot is null)
+{
+    <div class="panel"><span class="spinner-inline">Loading persisted workspace data...</span></div>
+}
+else
+{
+    @if (_classification == DataClassification.Synthetic)
+    {
+        <section class="panel model-comparison-summary" id="model-comparison-summary" aria-label="Latest synthetic model comparison">
+            <div class="panel-header">
+                <div>
+                    <h2>Latest model comparison</h2>
+                    <p class="section-caption">TrainingMean baseline vs. KNN candidate · synthetic held-out test population</p>
+                </div>
+                <span class="badge synthetic">Synthetic demonstration</span>
+            </div>
+            @if (_comparison?.Baseline is { } baseline && _comparison.Candidate is { } candidate)
+            {
+                <div class="alert warning"><strong>Synthetic demonstration only.</strong> Generated data verifies the software workflow; it is not validated molecular model performance.</div>
+                <div class="outcome-grid">
+                    @foreach (var name in new[] { "MAE", "RMSE" })
+                    {
+                        var baseValue = baseline.Metric(name)?.Value;
+                        var candValue = candidate.Metric(name)?.Value;
+                        var difference = _comparison.Comparison?.Metrics.FirstOrDefault(metric => metric.Name == name)?.Difference;
+                        <div class="kpi-card">
+                            <div class="kpi-label">@name (lower is better)</div>
+                            <div class="kpi-value">@Format(candValue)</div>
+                            <div class="kpi-note">KNN @Format(candValue) · TrainingMean @Format(baseValue) · difference @FormatSigned(difference) @_comparison.Unit</div>
+                        </div>
+                    }
+                    <div class="kpi-card">
+                        <div class="kpi-label">Evaluation coverage</div>
+                        <div class="kpi-value">@(candidate.Report?.AbsoluteErrorEligiblePairCount ?? 0) / @(candidate.Report?.ReconciliationResultCount ?? 0)</div>
+                        <div class="kpi-note">Eligible exact pairs per model; both models use the same @_comparison.Pairs.Count compounds. @(_comparison.Splits?.Excluded ?? 0) rows excluded before modelling (no measurement).</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">Largest absolute error</div>
+                        <div class="kpi-value">@Format(_comparison.Pairs.Select(pair => pair.CandidateError).Where(error => error.HasValue).Select(error => Math.Abs(error!.Value)).DefaultIfEmpty().Max())</div>
+                        <div class="kpi-note">KNN · TrainingMean @Format(_comparison.Pairs.Select(pair => pair.BaselineError).Where(error => error.HasValue).Select(error => Math.Abs(error!.Value)).DefaultIfEmpty().Max()) @_comparison.Unit</div>
+                    </div>
+                </div>
+                <div class="button-row mt-16">
+                    <a class="btn btn-primary" href="/evaluation#model-comparison">Open model comparison</a>
+                    <span class="muted-copy mb-0">Baseline comparison: @(_comparison.Comparison?.Comparable == true ? "available (same frozen plan and identical eligible population)" : DisplayText.DescribeReason(_comparison.Comparison?.UnavailableReason))</span>
+                </div>
+            }
+            else
+            {
+                <div class="empty-state"><strong>No model comparison yet</strong>@(_comparison?.State.PartialStateDetected == true ? "A partial synthetic comparison was detected; inspect the Model Center before continuing." : "Run the Synthetic Guided Demo below to execute TrainingMean and KNN on the synthetic dataset.")</div>
+            }
+        </section>
+
+        <section class="panel" id="guided-demo" aria-label="Synthetic guided demo">
+            <div class="panel-header">
+                <div>
+                    <h2>Synthetic Guided Demo</h2>
+                    <p class="section-caption">Seven guided steps using synthetic data.</p>
+                </div>
+                <span class="badge synthetic">Synthetic</span>
+            </div>
+            <ol class="guided-demo">
+                <li class="done"><div><strong>Select the synthetic molecular dataset</strong>Data mode is set to Synthetic on every page.</div><span class="badge good">Selected</span></li>
+                <li class="@(ComparisonCompleted ? "done" : "")"><div><strong>Execute TrainingMean and KNN</strong>Model Center → synthetic demonstration models.</div><a class="btn btn-outline" href="/models?tab=center#synthetic-execution">@(ComparisonCompleted ? "View run" : "Run models")</a></li>
+                <li class="@(ComparisonCompleted ? "done" : "")"><div><strong>Inspect generated predictions</strong>Data Workspace → prediction records and raw evidence.</div><a class="btn btn-outline" href="/workspace" @onclick="SelectCohort">Inspect</a></li>
+                <li><div><strong>Validate scientific records</strong>Preview and persist validation findings for the cohort.</div><a class="btn btn-outline" href="/validation" @onclick="SelectCohort">Validate</a></li>
+                <li class="@(ComparisonCompleted ? "done" : "")"><div><strong>Reconcile predictions with observations</strong>Review matched, excluded and eligible records.</div><a class="btn btn-outline" href="/reconciliation" @onclick="SelectCohort">Reconcile</a></li>
+                <li class="@(ComparisonCompleted ? "done" : "")"><div><strong>Compare calculated model performance</strong>Side-by-side metrics, scatter plot and discrepancies.</div><a class="btn btn-outline" href="/evaluation#model-comparison">Compare</a></li>
+                <li><div><strong>Download the evaluation evidence</strong>JSON evidence for each model run.</div><a class="btn btn-outline" href="/evaluation#model-comparison">Evidence</a></li>
+            </ol>
+        </section>
+    }
+
+    <div class="kpi-grid" aria-label="Persisted data counts">
+        <div class="kpi-card kpi-accent">
+            <div class="kpi-label">Research programs</div>
+            <div class="kpi-value">@_snapshot.ProgramCount</div>
+            <div class="kpi-note">In the selected data mode</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Compounds</div>
+            <div class="kpi-value">@_snapshot.CompoundCount</div>
+            <div class="kpi-note">Persisted compound records</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Nominations</div>
+            <div class="kpi-value">@_snapshot.NominationCount</div>
+            <div class="kpi-note">Not numerical predictions</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Model predictions</div>
+            <div class="kpi-value">@_snapshot.PredictionCount</div>
+            <div class="kpi-note">Persisted numeric model outputs</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Experimental observations</div>
+            <div class="kpi-value">@_snapshot.ExperimentalResultCount</div>
+            <div class="kpi-note">Includes replicates and unavailable states</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Registered model versions</div>
+            <div class="kpi-value">@_snapshot.ModelVersionCount</div>
+            <div class="kpi-note">Metadata is not inferred when absent</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Open findings</div>
+            <div class="kpi-value">@_snapshot.OpenFindingCount</div>
+            <div class="kpi-note">Persisted validation findings</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Analysis runs</div>
+            <div class="kpi-value">@(_snapshot.ReconciliationRunCount + _snapshot.CompletedEvaluationRunCount)</div>
+            <div class="kpi-note">@_snapshot.ReconciliationRunCount reconciliations · @_snapshot.CompletedEvaluationRunCount completed evaluations</div>
+        </div>
+    </div>
+    @if (_snapshot.EvaluationRunCount > _snapshot.CompletedEvaluationRunCount)
+    {
+        var incompleteEvaluations = _snapshot.EvaluationRunCount - _snapshot.CompletedEvaluationRunCount;
+        <p class="muted-copy">@incompleteEvaluations evaluation @(incompleteEvaluations == 1 ? "record has" : "records have") no completed metric report. The original synthetic seed includes a legacy Created input snapshot, not a computed evaluation or reconciliation invocation.</p>
+    }
+
+    <section class="panel" aria-label="Latest evaluation outcome">
+        <div class="panel-header">
+            <div><h2>Latest completed evaluation</h2><p class="section-caption">@(_snapshot.LatestEvaluationModel ?? "Model metadata unavailable") · @ClassificationLabel</p></div>
+            <a class="btn btn-outline" href="/evaluation">Inspect performance &amp; evidence</a>
+        </div>
+        @if (_latestReport is null)
+        {
+            <div class="empty-state"><strong>N/A — No completed metric report in this mode</strong>Persist an eligible reconciliation and evaluation to see actual outcomes.</div>
+        }
+        else
+        {
+            <p class="muted-copy">Run @_snapshot.LatestEvaluationRunId · plan v@_latestReport.EvaluationPlanVersion. @(_classification == DataClassification.Synthetic ? "Synthetic software verification only; not scientific model performance." : "Retrospective evidence only; not prospective validation.")</p>
+            <div class="metric-list">
+                @foreach (var metric in _latestReport.Metrics.Where(metric => metric.Name is "MAE" or "RMSE"))
+                {
+                    <div class="metric-row"><span class="metric-name">@metric.Name</span><span class="metric-value">@(metric.Value?.ToString("G5", CultureInfo.InvariantCulture) ?? "N/A") @metric.Unit</span><span class="metric-meta">n=@metric.Denominator @(metric.UnavailableReason ?? metric.Method)</span></div>
+                }
+                <div class="metric-row"><span class="metric-name">Exact-pair evaluation coverage</span><span class="metric-value">@_latestReport.AbsoluteErrorEligiblePairCount / @_latestReport.ReconciliationResultCount candidate records</span><span class="metric-meta">Not distinct-compound or nomination-cohort coverage.</span></div>
+                <div class="metric-row"><span class="metric-name">Unresolved scientific exceptions</span><span class="metric-value">@_snapshot.OpenScientificExceptionCount open exceptions</span><span class="metric-meta">Selected-mode non-informational findings excluding Passed/NotApplicable, not distinct compounds. Latest exact-pair exclusions: @(_latestReport.EvidenceCompletenessReasons.Count == 0 ? "None." : string.Join(", ", _latestReport.EvidenceCompletenessReasons.Select(reason => $"{reason.Code}: {reason.Count}")))</span></div>
+                <div class="metric-row"><span class="metric-name">Baseline comparison</span><span class="metric-value">@(HasBaselineBudget ? "Configured" : "N/A")</span><span class="metric-meta">@(HasBaselineBudget ? "The plan names a baseline model; open Performance & Evidence to see the comparison." : DisplayText.DescribeReason("BASELINE_BUDGET_NOT_RECORDED"))
+                    @if (!HasBaselineBudget)
+                    {
+                        <details><summary>Technical detail</summary>BASELINE_BUDGET_NOT_RECORDED: the frozen plan JSON has no baselineBudgetKey.</details>
+                    }
+                </span></div>
+            </div>
+        }
+    </section>
+
+    <div class="content-grid">
+        <section class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2>Recent imports</h2>
+                    <p class="section-caption">Source batches persisted in this mode</p>
+                </div>
+                <a class="btn btn-outline" href="/workspace">Open data workspace</a>
+            </div>
+            @if (_snapshot.RecentImports.Count == 0)
+            {
+                <div class="empty-state"><strong>No imports in this mode</strong>Import batches will appear here after they are committed.</div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead><tr><th>Source file</th><th>Dataset</th><th>Type</th><th>Rows</th><th>Status</th></tr></thead>
+                        <tbody>
+                            @foreach (var item in _snapshot.RecentImports)
+                            {
+                                <tr>
+                                    <td><strong>@item.FileName</strong><div class="muted">@item.StartedAt.ToLocalTime().ToString("g")</div></td>
+                                    <td>@DisplayText.StripSyntheticPrefix(item.DatasetName)</td>
+                                    <td>@item.Kind</td>
+                                    <td>@item.RecordCount</td>
+                                    <td><span class="badge @(item.Status == ImportBatchStatus.Committed ? "good" : "neutral")">@item.Status</span></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+
+        <div class="stack">
+            <section class="panel">
+                <div class="panel-header">
+                    <div><h2>Local ESOL readiness</h2><p class="section-caption">Solubility data is isolated from potency workflows</p></div>
+                    <span class="badge warn">Verification pending</span>
+                </div>
+                @if (_esolFileExists)
+                {
+                    <div class="alert warning mb-0">
+                        The local CSV is present. Source headers, exact version, license, attribution, and checksum still need verification before execution is enabled.
+                    </div>
+                }
+                else
+                {
+                    <div class="alert warning mb-0">
+                        The expected local CSV is not present. No download was attempted. Real-data execution remains disabled.
+                    </div>
+                }
+                <p class="muted-copy mt-16 mb-0">No prospective or performance claim is made from the test-only synthetic golden fixture.</p>
+            </section>
+
+            <section class="panel compact">
+                <div class="panel-header">
+                    <div><h2>Workflow shortcuts</h2><p class="section-caption">Continue with persisted evidence</p></div>
+                </div>
+                <div class="button-row">
+                    <a class="btn btn-outline" href="/reconciliation">Reconcile evidence</a>
+                    <a class="btn btn-outline" href="/validation">Review validation</a>
+                    <a class="btn btn-outline" href="/evaluation">Inspect evaluations</a>
+                </div>
+            </section>
+        </div>
+    </div>
+}
+
+@code {
+    private DataClassification _classification = DataClassification.Synthetic;
+    private DashboardSnapshot? _snapshot;
+    private bool _esolFileExists;
+    private EvaluationReport? _latestReport;
+    private bool HasBaselineBudget
+    {
+        get
+        {
+            using var document = JsonDocument.Parse(_snapshot?.LatestEvaluationPlanJson ?? "{}");
+            return document.RootElement.TryGetProperty("baselineBudgetKey", out var key)
+                && key.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(key.GetString());
+        }
+    }
+
+    private string ClassificationLabel => _classification == DataClassification.Synthetic ? "Synthetic" : "Public historical";
+    private string ClassificationBadge => _classification == DataClassification.Synthetic ? "synthetic" : "historical";
+
+    private SyntheticComparisonView? _comparison;
+    private bool ComparisonCompleted => _comparison?.State.Completed == true;
+
+    private static string Format(double? value) => value?.ToString("0.000", CultureInfo.InvariantCulture) ?? "N/A";
+    private static string FormatSigned(double? value) => value?.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture) ?? "N/A";
+
+    private void SelectCohort()
+    {
+        if (_comparison?.State is { Completed: true, ResearchProgramId: { } programId } state)
+        {
+            Selection.SelectCohort(DataClassification.Synthetic, programId, state.DiscoveryCycleId);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _classification = Selection.Classification;
+        var esolPath = Path.GetFullPath(Path.Combine(
+            Environment.ContentRootPath, "..", "..", "data", "raw", "esol", "delaney-processed.csv"));
+        _esolFileExists = File.Exists(esolPath);
+        await LoadAsync();
+    }
+
+    private async Task OnClassificationChanged(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<DataClassification>(args.Value?.ToString(), out var parsed) && Enum.IsDefined(parsed))
+        {
+            Selection.SetClassification(parsed);
+            _classification = parsed;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _snapshot = null;
+        _latestReport = null;
+        _comparison = _classification == DataClassification.Synthetic
+            ? await ComparisonView.GetAsync(CancellationToken.None)
+            : null;
+        if (Selection.ProgramId is null)
+        {
+            SelectCohort();
+        }
+        _snapshot = await Workspace.GetDashboardAsync(_classification, CancellationToken.None);
+        if (_snapshot.LatestEvaluationRunId is { } runId)
+        {
+            _latestReport = await EvaluationService.GetMetricsAsync(runId, CancellationToken.None);
+        }
+    }
+}

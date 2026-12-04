@@ -1,0 +1,2 @@
+program_key,cycle_key,compound_id,target_id,provider,model_name,model_version,endpoint,predicted_value,unit,score_type,score_direction,relation,predicted_at_utc,prediction_id,source_reference,supersedes_prediction_id,revision_reason
+SYN-IMPORT,cycle-1,SYN-CMP-001,SYN-TGT-A,DemoLab,SimAffinity,0.1,pKd,7.2,log10(M),PActivity,HigherIsBetter,=,,pred-001,synthetic-example,,

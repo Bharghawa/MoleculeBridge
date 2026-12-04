@@ -1,0 +1,67 @@
+@baseUrl = http://localhost:5225
+@programId = replace-with-synthetic-program-guid
+@planId = replace-with-frozen-plan-guid
+@batchId = replace-with-source-batch-guid
+@runId = replace-with-validation-run-guid
+@findingId = replace-with-validation-finding-guid
+
+### List deterministic validation rules
+GET {{baseUrl}}/api/validation/rules
+
+### Preview synthetic program evidence without writing a run
+POST {{baseUrl}}/api/validation/preview
+Content-Type: application/json
+
+{
+  "dataClassification": "Synthetic",
+  "researchProgramId": "{{programId}}",
+  "evaluationPlanId": "{{planId}}"
+}
+
+### Persist a validation run for a synthetic program
+POST {{baseUrl}}/api/validation/run
+Content-Type: application/json
+
+{
+  "dataClassification": "Synthetic",
+  "researchProgramId": "{{programId}}",
+  "evaluationPlanId": "{{planId}}"
+}
+
+### Retrieve a persisted run
+GET {{baseUrl}}/api/validation/runs/{{runId}}
+
+### Filter run-specific findings
+GET {{baseUrl}}/api/validation/findings?runId={{runId}}&dataClassification=Synthetic&take=50
+
+### Filter by program, rule and severity (bounded first page, not export)
+GET {{baseUrl}}/api/validation/findings?researchProgramId={{programId}}&rule=V08&severity=Warning&dataClassification=Synthetic&take=200
+
+### Filter findings for a source batch and rule
+GET {{baseUrl}}/api/validation/findings?sourceBatchId={{batchId}}&rule=V01&dataClassification=PublicHistorical&take=50
+
+### Retrieve one finding
+GET {{baseUrl}}/api/validation/findings/{{findingId}}
+
+### Missing finding returns 404 Problem Details
+GET {{baseUrl}}/api/validation/findings/00000000-0000-0000-0000-000000000000
+
+### CACHE batch preview remains raw-only historical review
+POST {{baseUrl}}/api/validation/preview
+Content-Type: application/json
+
+{
+  "dataClassification": "PublicHistorical",
+  "importBatchId": "{{batchId}}"
+}
+
+### Missing scope returns 400 Problem Details
+POST {{baseUrl}}/api/validation/preview
+Content-Type: application/json
+
+{
+  "dataClassification": "Synthetic"
+}
+
+### Invalid page size returns 400 Problem Details
+GET {{baseUrl}}/api/validation/findings?take=201

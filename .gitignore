@@ -1,0 +1,19 @@
+# Build output
+**/bin/
+**/obj/
+.vs/
+
+# Local application state and downloaded source datasets
+**/App_Data/
+/data/raw/
+*.db
+*.db-shm
+*.db-wal
+
+# Local reports and test output
+/reports/
+TestResults/
+
+# User-specific IDE files
+.vscode/*
+!.vscode/extensions.json

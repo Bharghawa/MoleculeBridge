@@ -1,0 +1,61 @@
+{
+  "records": [
+    {
+      "program_key": "SYN-IMPORT",
+      "cycle_key": "cycle-1",
+      "compound_id": "SYN-CMP-001",
+      "target_id": "SYN-TGT-A",
+      "sample_id": "sample-001",
+      "assay_method": "SPR",
+      "endpoint": "KD",
+      "protocol_version": "v1",
+      "value": 100,
+      "unit": "nM",
+      "relation": "=",
+      "replicate_id": "replicate-1",
+      "result_status": "Measured",
+      "measured_at_utc": null,
+      "available_at_utc": null,
+      "source_reference": "synthetic-example",
+      "notes": "Synthetic demonstration only."
+    },
+    {
+      "program_key": "SYN-IMPORT",
+      "cycle_key": "cycle-1",
+      "compound_id": "SYN-CMP-001",
+      "target_id": "SYN-TGT-A",
+      "sample_id": "sample-001",
+      "assay_method": "SPR",
+      "endpoint": "KD",
+      "protocol_version": "v1",
+      "value": 0.1,
+      "unit": "uM",
+      "relation": "=",
+      "replicate_id": "replicate-2",
+      "result_status": "Measured",
+      "measured_at_utc": null,
+      "available_at_utc": null,
+      "source_reference": "synthetic-example",
+      "notes": "A second synthetic replicate."
+    },
+    {
+      "program_key": "SYN-IMPORT",
+      "cycle_key": "cycle-1",
+      "compound_id": "SYN-CMP-001",
+      "target_id": "SYN-TGT-A",
+      "sample_id": "sample-001",
+      "assay_method": "SPR",
+      "endpoint": "KD",
+      "protocol_version": "v1",
+      "value": null,
+      "unit": null,
+      "relation": null,
+      "replicate_id": "replicate-3",
+      "result_status": "Unavailable",
+      "measured_at_utc": null,
+      "available_at_utc": null,
+      "source_reference": "synthetic-example",
+      "notes": "No numerical result was reported; this is not an inactive result."
+    }
+  ]
+}
