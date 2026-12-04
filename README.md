@@ -1,132 +1,291 @@
 # MoleculeBridge
 
-### Molecular AI Integration & Evidence Evaluation
+### Connecting Molecular AI Predictions with Experimental Evidence
 
-## Overview
+**Scientific Data Integration | Model Evaluation | Evidence Traceability**
 
-MoleculeBridge is a proof-of-concept application designed to connect AI-generated molecular predictions with experimental results, identify data issues, compare model performance and preserve supporting evidence.
+---
 
-The application demonstrates how pharmaceutical research teams could evaluate predictions from different AI models using consistent scientific rules and experimental data.
+## 1. Overview
 
-It is an independent, locally runnable POC and is not an official Gilead or Genesis application. No confidential data, internal system integrations or proprietary AI models are used.
+MoleculeBridge is a working proof of concept (POC) that helps research teams connect AI-generated molecular predictions with laboratory results, evaluate prediction accuracy and identify differences that require scientific investigation.
 
-## Problem Statement
+The application brings data integration, scientific validation, model comparison and evidence management into a single research workspace.
 
-AI models help pharmaceutical researchers predict the properties of chemical compounds before conducting laboratory experiments.
+Its objective is to demonstrate reusable software capabilities that could complement existing drug discovery platforms and research applications, rather than replace them.
 
-However, evaluating these predictions can involve several challenges:
+## 2. Why MoleculeBridge?
 
-- Predictions and experimental results may come from different systems.
-- Compound identifiers, measurement units and scientific properties may differ.
-- Experimental results may be missing or incomplete.
-- Different AI models may need to be compared using the same test data.
-- Previous evaluation results may need to be reviewed and reproduced.
+Pharmaceutical companies use AI models to predict how chemical compounds may behave before conducting laboratory experiments.
 
-MoleculeBridge demonstrates how these activities can be handled through a single, reusable application.
+When experimental results become available, researchers need to answer several important questions:
 
-These are potential research challenges, not confirmed issues within any specific organization.
+- How accurate were the AI predictions?
+- Are the predictions and laboratory measurements suitable for comparison?
+- Which compounds show large differences?
+- Which model performs better under the same evaluation conditions?
+- Can previous evaluation results be reproduced and explained?
 
-## How It Works
+Answering these questions becomes more complex when multiple AI providers, research programs, laboratory systems and scientific data formats are involved.
 
-1. **Import Data** — Import AI predictions and experimental results from supported CSV or JSON files.
-2. **Validate Data** — Identify missing information, incompatible measurements and other data issues.
-3. **Match Records** — Connect predictions with their corresponding experimental results.
-4. **Evaluate Performance** — Calculate how closely predictions match the reference results.
-5. **Compare Models** — Compare different models using the same eligible test records.
-6. **Export Evidence** — Download the supporting information behind each evaluation.
+MoleculeBridge demonstrates an automated and standardized approach to addressing these challenges.
 
-## Application Features
+## 3. A Simple Example
 
-| Page | Purpose |
-|---|---|
-| Dashboard | View research statistics, model performance and workflow status. |
-| Data Workspace | Import, search, filter and inspect scientific records. |
-| Model Registry | Manage model information, versions and local model execution. |
-| Reconciliation Center | Match predictions with compatible experimental results. |
-| Validation & Exceptions | Identify data issues and review scientific validation results. |
-| Performance & Evidence | Compare models, investigate prediction errors and download supporting evidence. |
+Imagine a research team receives predictions from two AI models and subsequently obtains laboratory results.
 
-## Example Use Case
-
-Suppose an AI model predicts the properties of three compounds. A laboratory later provides experimental results for those compounds.
-
-| Compound | Predicted value | Experimental value | Absolute difference |
+| Compound | AI Model A | AI Model B | Laboratory result |
 |---|---:|---:|---:|
-| Compound A | 90 | 85 | 5 |
-| Compound B | 80 | 30 | 50 |
-| Compound C | 70 | 72 | 2 |
+| Compound 001 | 60 | 85 | 90 |
+| Compound 002 | 60 | 35 | 30 |
+| Compound 003 | 60 | 72 | 75 |
 
-MoleculeBridge checks whether the records are compatible, matches the corresponding compounds, calculates prediction errors and highlights differences that may require further investigation.
+MoleculeBridge matches the corresponding records and calculates their absolute prediction errors.
 
-The above values are illustrative.
+| Compound | Model A error | Model B error |
+|---|---:|---:|
+| Compound 001 | 30 | 5 |
+| Compound 002 | 30 | 5 |
+| Compound 003 | 15 | 3 |
+| **Average error** | **25** | **4.33** |
 
-Unlike a simple file comparison, MoleculeBridge also checks scientific compatibility, missing measurements, model versions, repeated observations and evaluation eligibility.
+In this illustrative example, Model B produces predictions that are closer to the laboratory results.
 
-## Machine Learning Demonstration
+However, before calculating these results, MoleculeBridge checks whether the compound identities, scientific properties, measurement units and relevant experimental conditions are compatible. This helps prevent misleading comparisons.
 
-The application includes two locally executable machine learning models:
+## 4. How Is MoleculeBridge Different?
 
-- **Training Mean:** Predicts the average value learned from the training dataset.
-- **K-Nearest Neighbors (KNN):** Predicts values using similar examples from the training dataset.
+### Beyond Traditional File Comparison
 
-Both models demonstrate molecular solubility prediction using generated synthetic data.
+A spreadsheet or Python script can compare two files and calculate differences. MoleculeBridge demonstrates a more structured scientific evaluation workflow.
+
+| Basic file comparison | MoleculeBridge |
+|---|---|
+| Matches records using identifiers | Checks scientific identity and reviewed identifier mappings |
+| Compares numerical values | Checks whether measurements are scientifically compatible |
+| Requires separate handling of missing values | Identifies missing results and applies eligibility rules |
+| Calculates differences | Calculates multiple model performance metrics |
+| Requires custom logic for repeated measurements | Checks repeated measurements and flags unresolved cases for review |
+| Compares individual files | Supports multiple programs, datasets and model versions |
+| Evaluation rules may vary between analyses | Uses predefined, versioned evaluation plans |
+| Reports final results | Preserves the source evidence and decisions behind results |
+| Repeated analysis may require manual work | Provides reusable evaluation workflows |
+
+The value of MoleculeBridge is not a new mathematical formula. It is the combination of these capabilities into a consistent, traceable and reusable software solution. Other tools can also implement these capabilities.
+
+### Complementing Molecular AI Platforms
+
+Molecular AI platforms focus on designing compounds, predicting molecular properties and supporting drug discovery.
+
+MoleculeBridge focuses on connecting predictions with experimental evidence and evaluating those predictions.
+
+| Molecular AI platforms — typical focus | MoleculeBridge — POC focus |
+|---|---|
+| Generate or identify promising molecules | Evaluates available predictions |
+| Predict molecular properties | Compares predictions with compatible experimental results |
+| Optimize potential drug candidates | Identifies prediction discrepancies |
+| Support computational drug discovery | Supports scientific data integration and evaluation |
+| Provide model-specific capabilities | Demonstrates a reusable, provider-neutral evaluation approach |
+
+Existing molecular AI and research platforms may already provide some or all of these capabilities. MoleculeBridge does not assume that these capabilities are missing.
+
+Its potential value depends on identifying actual integration or evaluation requirements within existing research workflows.
+
+## 5. How the Application Works
+
+```mermaid
+flowchart TD
+    A[AI Predictions] --> C[Data Integration]
+    B[Experimental Results] --> C
+    C --> D[Scientific Validation]
+    D --> E[Reconciliation]
+    E --> F[Performance Evaluation]
+    F --> G[Evidence Management]
+    G --> H[Research Decision Support]
+```
+
+| Stage | What happens |
+|---|---|
+| Data Integration | Import and organize scientific records from supported sources. |
+| Scientific Validation | Identify missing information, incompatible measurements and other data issues. |
+| Reconciliation | Match model predictions with corresponding experimental observations. |
+| Performance Evaluation | Calculate prediction errors and compare models using equivalent test populations. |
+| Evidence Management | Preserve the inputs, evaluation rules, results and supporting source references. |
+| Research Decision Support | Help researchers understand model performance and identify results that require investigation. |
+
+## 6. Application Workspace
+
+MoleculeBridge contains six functional application pages.
+
+| Page | Route | Purpose |
+|---|---|---|
+| Dashboard | `/` | Provides an overview of model performance, research records and workflow status. |
+| Data Workspace | `/workspace` | Imports, organizes and displays predictions, experimental observations and source evidence. |
+| Model Registry | `/models` | Tracks model providers, versions and available local model execution options. |
+| Reconciliation Center | `/reconciliation` | Matches predictions with compatible experimental observations. |
+| Validation & Exceptions | `/validation` | Identifies scientific data issues and explains validation outcomes. |
+| Performance & Evidence | `/evaluation` | Compares models, displays prediction errors and exports evaluation evidence. |
+
+The application also includes a guided demonstration that connects these pages into one complete workflow.
+
+## 7. Working Machine Learning Demonstration
+
+To demonstrate the complete evaluation process without requiring access to proprietary molecular AI models, MoleculeBridge includes two locally executable models.
+
+### Training Mean — Reference Model
+
+A simple baseline that uses the average value from its training examples to make predictions. It provides a basic reference against which another model can be evaluated.
+
+### K-Nearest Neighbors (KNN) — Candidate Model
+
+A machine learning model that predicts molecular properties using similar examples from its training dataset.
+
+Both models execute locally using C#.
 
 ### Demonstration Dataset
 
-| Category | Records |
+The application uses a reproducible, generated synthetic dataset representing molecular solubility measurements.
+
+| Dataset category | Records |
 |---|---:|
 | Total synthetic compounds | 160 |
 | Training records | 109 |
 | Validation records | 23 |
-| Held-out test records | 24 |
+| Held-out testing records | 24 |
 | Excluded records with missing measurements | 4 |
-| Model-generated predictions | 48 |
+| Generated model predictions | 48 |
 
-Both models are evaluated using the same 24 held-out compounds.
+Both models are evaluated against the same 24 held-out compounds. Test measurements are not used to train the models or select their settings. KNN selects K=3 using the validation dataset.
 
-### Model Comparison Results
+## 8. Demonstration Results
 
-| Metric | Training Mean | KNN |
+The following results were calculated by the application during its synthetic model evaluation.
+
+| Evaluation metric | Training Mean | KNN |
 |---|---:|---:|
-| Mean Absolute Error (MAE) | 0.948 | 0.411 |
-| Root Mean Squared Error (RMSE) | 1.172 | 0.532 |
-| Mean Signed Error | -0.020 | +0.008 |
-| Pearson Correlation | N/A | 0.894 |
-| Spearman Correlation | N/A | 0.891 |
-| Evaluation Coverage | 24/24 | 24/24 |
+| Average prediction error (MAE) | 0.948 | 0.411 |
+| Root mean squared error (RMSE) | 1.172 | 0.532 |
+| Mean signed error | -0.020 | +0.008 |
+| Pearson correlation | N/A | 0.894 |
+| Spearman correlation | N/A | 0.891 |
+| Largest absolute error | 2.413 | 1.208 |
+| Evaluation coverage | 24/24 | 24/24 |
 
-Lower MAE and RMSE values indicate smaller prediction errors.
+Error measurements are expressed on the log10(mol/L) scale. Lower MAE and RMSE indicate smaller prediction errors. Training Mean correlations are undefined because its predictions are constant.
 
-These results are calculated by the application using synthetic data. They demonstrate the functionality of the evaluation workflow, not validated real-world molecular prediction accuracy.
+In this synthetic demonstration, KNN produced lower prediction errors than the Training Mean reference model.
 
-## Technology Stack
+The application automatically calculated the results and provides:
 
-| Component | Technology |
+- Side-by-side model comparisons.
+- Prediction-versus-observation charts.
+- Individual compound prediction errors.
+- Largest prediction discrepancies.
+- Included and excluded evaluation records.
+- Downloadable JSON evidence.
+
+> **Important:** These results demonstrate software functionality using synthetic data. They do not establish real-world molecular prediction accuracy or pharmaceutical research performance.
+
+## 9. Potential Business Value
+
+Subject to actual research requirements, MoleculeBridge demonstrates capabilities that could support the following objectives.
+
+| Objective | Potential benefit |
 |---|---|
-| Frontend | Blazor |
-| Backend | ASP.NET Core / .NET 10 |
+| Scientific data integration | Connect information from multiple research sources. |
+| Workflow automation | Reduce repetitive manual data-processing activities. |
+| Scientific data quality | Identify incompatible or incomplete information before evaluation. |
+| Model comparison | Evaluate different models using consistent rules. |
+| Research scalability | Reuse integration and evaluation components across research programs. |
+| Evidence traceability | Understand the source and reasoning behind evaluation results. |
+| Reproducibility | Review previous evaluations using preserved inputs and model versions. |
+| System interoperability | Potentially extend existing research applications without replacing them. |
+
+These benefits are proposed opportunities. Time savings, cost reductions and organizational impact have not yet been measured.
+
+## 10. Potential Enterprise Integration
+
+MoleculeBridge is designed as a locally runnable proof of concept with reusable application services.
+
+A future authorized integration could connect:
+
+- External molecular AI providers.
+- Internal machine learning models.
+- Laboratory information systems.
+- Electronic laboratory notebooks.
+- Compound registration platforms.
+- Scientific data platforms.
+- Existing research reporting applications.
+
+The ingestion, validation, reconciliation and evaluation components could potentially be integrated into existing applications without requiring adoption of the entire MoleculeBridge workspace.
+
+The current POC does not have live connections to any enterprise research system.
+
+## 11. Technology Stack
+
+| Layer | Technology |
+|---|---|
+| User Interface | Blazor |
+| Application Framework | ASP.NET Core / .NET 10 |
 | Programming Language | C# |
 | Database | SQLite |
-| Database Framework | Entity Framework Core |
-| Machine Learning | Native C# — Training Mean and KNN |
+| Data Access | Entity Framework Core |
+| Machine Learning | Native C# Training Mean and KNN |
 | API Documentation | OpenAPI |
 | Automated Testing | xUnit |
 | Development Environment | Visual Studio Code |
 
-The application does not require paid AI APIs, cloud infrastructure, GPUs or external AI agents.
+The application runs locally and does not require paid AI APIs, cloud infrastructure, GPUs, external AI agents or proprietary model access.
 
-## Getting Started
+## 12. Application Architecture
+
+The application separates its user interface, business services, scientific evaluation logic and data storage.
+
+| Component | Responsibility |
+|---|---|
+| Research Workspace | User interface and guided workflows |
+| Import Engine | Scientific data ingestion and source preservation |
+| Validation Engine | Scientific data compatibility and quality checks |
+| Reconciliation Engine | Prediction-to-experiment matching |
+| Evaluation Engine | Model performance calculations and comparisons |
+| Model Engine | Local machine learning execution |
+| Evidence Management | Source references, checksums and evaluation records |
+| Persistence Layer | Local database and application state |
+
+This separation supports reuse and future integration of individual components.
+
+## 13. Development and Verification Status
+
+The synthetic proof of concept is complete and has undergone automated and browser-based verification, according to the project verification report.
+
+| Verification area | Result |
+|---|---|
+| Functional application pages | 6 |
+| Automated tests passed | 133 |
+| Failed or skipped tests | 0 |
+| Build warnings | 0 |
+| Build errors | 0 |
+| Scientific validation rules | 13 |
+| Executable demonstration models | 2 |
+| Model-generated demonstration predictions | 48 |
+| End-to-end synthetic workflow | Verified |
+| Browser verification | Desktop and narrower viewports |
+| Evaluation evidence export | Verified |
+
+The final synthetic demonstration covers model execution, scientific data validation, reconciliation, performance evaluation and evidence export.
+
+## 14. Getting Started
 
 ### Prerequisites
 
 - Windows
-- Visual Studio Code
 - Git
+- Visual Studio Code
 - .NET 10 SDK
 
-The application was verified using .NET SDK 10.0.203. The current C# Dev Kit diagnostic requires SDK 10.0.400 or later.
+CLI verification was performed using .NET SDK 10.0.203. The reported C# Dev Kit editor diagnostic requires SDK 10.0.400 or later. Use approved SDKs and package sources; do not change shared-machine configuration without authorization.
 
-### Build and Test
+### Restore, Build and Test
 
 Run the following commands from the repository root:
 
@@ -137,121 +296,103 @@ dotnet build
 dotnet test
 ```
 
-### Run the Application
+### Start the Application
 
-Use an isolated synthetic demonstration database:
+Use the isolated synthetic demonstration database.
 
 ```powershell
 $env:ASPNETCORE_ENVIRONMENT = "Development"
-
 $env:ConnectionStrings__MoleculeBridge = "Data Source=App_Data/moleculebridge-phase9-demo.db"
-
 $env:Database__ApplyMigrationsOnStartup = "true"
-
 $env:Database__SeedSyntheticDemo = "true"
-
 $env:Database__SeedSyntheticPropertyDemo = "true"
 
 dotnet run --project src\MoleculeBridge.Web --urls http://localhost:5225
 ```
 
-Open the application in your browser:
+Open [http://localhost:5225](http://localhost:5225).
 
-http://localhost:5225
+The application is intended for localhost development and demonstration only. Preserve the original database and source evidence; do not delete `App_Data` to reset the demonstration.
 
-The application is intended for local development and demonstration only.
+## 15. Run the Guided Demonstration
 
-## Guided Demonstration
+From the Dashboard, follow the **Synthetic Guided Demo**.
 
-Open the Dashboard and follow the **Synthetic Guided Demo**:
-
-1. Select the synthetic dataset.
-2. Execute Training Mean and KNN from the Model Center.
+1. Select the synthetic molecular dataset.
+2. Open Model Center and execute Training Mean and KNN.
 3. Inspect the generated predictions in Data Workspace.
-4. Run scientific validation.
-5. Match predictions with experimental observations.
-6. Review the model comparison and prediction errors.
-7. Download the evaluation evidence.
+4. Preview and save scientific validation results.
+5. Match predictions with the held-out observations.
+6. Review model performance and prediction discrepancies.
+7. Download the evaluation evidence for both models.
 
-If the demonstration models have already been executed, existing results can be reviewed without repeating the execution.
+Previously completed model runs can be reviewed without repeating model execution.
 
-## Potential Business Value
+## 16. Current Limitations
 
-MoleculeBridge demonstrates reusable software capabilities that could help research teams:
-
-- Reduce manual scientific data comparison.
-- Identify missing or incompatible information.
-- Integrate predictions from multiple AI providers.
-- Evaluate models using consistent rules.
-- Investigate prediction discrepancies.
-- Reproduce previous evaluation results.
-- Preserve supporting scientific evidence.
-
-These potential benefits would need to be assessed against existing research systems and actual business requirements.
-
-## Current Status
-
-The synthetic proof of concept is complete.
-
-| Verification | Status |
-|---|---|
-| Application pages | 6 verified |
-| Automated tests | 133 passed |
-| Failed or skipped tests | 0 |
-| Build warnings | 0 |
-| Build errors | 0 |
-| Scientific validation rules | 13 |
-| Local machine learning models | 2 |
-| End-to-end synthetic workflow | Verified |
-| Browser verification | 1920×1080 and 1280×800 |
-| Evidence export | Verified |
-
-## Known Limitations
-
-- Current model evaluation uses generated synthetic data.
-- Real-data evaluation using the Delaney ESOL dataset remains pending source and usage-rights verification.
-- Public CACHE research data remains raw-only pending scientific mapping review.
+- The current working demonstration uses generated synthetic data.
+- Real scientific data evaluation using the Delaney ESOL dataset remains pending source and usage-rights verification.
+- Public CACHE historical data remains raw-only pending scientific mapping review.
 - No direct integration with Genesis or Gilead systems has been implemented.
+- Existing organizational workflows and unmet business requirements have not been confirmed.
 - The application is not production-ready or GxP validated.
-- Local evidence protections prevent accidental changes but are not tamper-proof.
-- Potential business benefits have not yet been validated against an actual organizational workflow.
+- Local evidence protections prevent accidental overwrites but are not tamper-proof.
+- Scientific validation rules are engineering checks and do not replace expert scientific review.
+- Selection state resets on a full page reload, and some guided demonstration steps require manual confirmation.
 
-## Future Opportunities
+## 17. Future Opportunities
 
-Subject to business requirements and appropriate approvals:
+Further development should be based on confirmed research requirements and appropriate approvals.
 
-- Integration with external molecular AI platforms.
-- Integration with existing laboratory and research systems.
-- Evaluation using approved scientific datasets.
-- Automated scientific data exchange.
-- Additional molecular property evaluation.
-- Enterprise security and deployment.
+Potential opportunities include:
 
-## Documentation
+- Integration with approved molecular AI providers.
+- Evaluation using real scientific datasets.
+- Integration with existing research and laboratory systems.
+- Automated prediction and experimental data exchange.
+- Additional molecular property and model evaluation workflows.
+- Enterprise authentication, security and deployment.
+- Scientific review and validation of evaluation methodologies.
+
+## 18. Documentation
+
+### Business and Leadership
 
 | Document | Description |
 |---|---|
-| [Executive Summary](docs/ExecutiveSummary.md) | Business overview and potential value. |
-| [Architecture](docs/Architecture.md) | Application architecture and components. |
-| [Development Specification](docs/DevelopmentSpecification.md) | Original development requirements. |
-| [Progress](docs/Progress.md) | Development history and verification results. |
-| [Data Dictionary](docs/DataDictionary.md) | Scientific data and database definitions. |
-| [Source Mapping](docs/SourceMapping.md) | Dataset sources and mapping details. |
-| [Scientific Validation](docs/ScientificValidationRules.md) | Scientific validation rules. |
-| [Reconciliation Engine](docs/ReconciliationEngine.md) | Prediction-to-experiment matching. |
-| [Performance Evaluation](docs/PerformanceEvaluation.md) | Model evaluation methodology. |
-| [ML Integration](docs/MLIntegrationPlan.md) | Machine learning implementation. |
-| [Leadership Presentation](docs/LeadershipPresentation.md) | Presentation content. |
-| [Demo Script](docs/LeadershipDemoScript.md) | Application demonstration instructions. |
-| [Technical Handover](docs/TechnicalHandover.md) | Technical setup, APIs and implementation details. |
-| [Evidence Inventory](docs/EvidenceInventory.md) | Verification artifacts and supporting evidence. |
+| [Executive Summary](docs/ExecutiveSummary.md) | Project purpose and potential business value |
+| [Leadership Architecture](docs/LeadershipArchitecture.md) | High-level architecture and integration opportunities |
+| [Leadership Presentation](docs/LeadershipPresentation.md) | Presentation content and speaker notes |
+| [Demo Script](docs/LeadershipDemoScript.md) | Guided application demonstration |
+| [Stakeholder Discussion](docs/StakeholderDiscussion.md) | Research requirements discovery questions |
 
-## Data and Security
+### Technical Documentation
 
-Synthetic and public historical data must remain separate. Do not commit local databases, raw research files, confidential information or credentials to source control.
+| Document | Description |
+|---|---|
+| [Architecture](docs/Architecture.md) | System architecture |
+| [Technical Handover](docs/TechnicalHandover.md) | Implementation, APIs and setup |
+| [Development Specification](docs/DevelopmentSpecification.md) | Original development requirements |
+| [Data Dictionary](docs/DataDictionary.md) | Scientific data definitions |
+| [Source Mapping](docs/SourceMapping.md) | Data sources and mapping rules |
+| [Scientific Validation](docs/ScientificValidationRules.md) | Scientific validation methodology |
+| [Reconciliation Engine](docs/ReconciliationEngine.md) | Scientific matching logic |
+| [Performance Evaluation](docs/PerformanceEvaluation.md) | Evaluation methods and metrics |
+| [ML Integration](docs/MLIntegrationPlan.md) | Machine learning implementation |
+| [Historical Evaluation Feasibility](docs/HistoricalEvaluationFeasibility.md) | CACHE evaluation boundaries |
+| [Evidence Inventory](docs/EvidenceInventory.md) | Verification artifacts |
+| [Progress](docs/Progress.md) | Development history and remaining limitations |
 
-Verify dataset permissions, licenses and attribution before importing or distributing scientific data.
+## 19. Data Privacy and Research Disclaimer
+
+MoleculeBridge is an independent research software proof of concept. It is not an official Gilead Sciences or Genesis Molecular AI application.
+
+No confidential research data, internal system integrations or proprietary molecular models are used.
+
+Synthetic and public historical data must remain separate. Dataset permissions, licenses and attribution must be verified before use or distribution.
+
+Do not commit confidential information, local databases, raw research files or credentials to source control.
 
 ---
 
-**MoleculeBridge — Connecting AI Predictions with Experimental Evidence.**
+**MoleculeBridge** — *Connecting predictions. Evaluating evidence. Supporting research decisions.*
